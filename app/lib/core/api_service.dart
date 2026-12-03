@@ -2,6 +2,8 @@ import 'package:dio/dio.dart';
 import 'api_client.dart';
 import 'models.dart';
 import 'offline_cache.dart';
+import 'recommendations.dart' as rec;
+import 'user_data.dart';
 
 /// طبقة الوصول للباكند — كل endpoints العقد (/api/v1/...) في مكان واحد.
 class ApiService {
@@ -447,5 +449,303 @@ class ApiService {
     } on DioException catch (e) {
       throw ApiFailure.fromDio(e);
     }
+  }
+
+  // ── مزايا متقدمة ───────────────────────────────────────────────────────
+  // كل طريقة تجرّب endpoint المخصص أولاً، وإن لم يوجد (404) تعود لبديل
+  // حقيقي من endpoints العقد الموجودة — لا بيانات وهمية أبداً.
+
+  /// تحليل قائمة عروض من مغلّف السيرفر {success, data, meta}:
+  /// data قد تكون List مباشرة، أو {deals: [...]} (trending)
+  /// أو {items: [...]} (compare).
+  List<Deal> _parseDealList(dynamic data) {
+    List<dynamic> list = const [];
+    if (data is List) {
+      list = data;
+    } else if (data is Map<String, dynamic>) {
+      final inner = data['data'];
+      if (inner is List) {
+        list = inner;
+      } else if (inner is Map<String, dynamic>) {
+        final nested = inner['deals'] ?? inner['items'];
+        if (nested is List) list = nested;
+      }
+    }
+    return list.map((e) => Deal.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  /// كائن واحد من المغلّف {success, data} أو null.
+  Map<String, dynamic>? _parseDataObject(dynamic data) {
+    if (data is Map<String, dynamic>) {
+      final inner = data['data'];
+      if (inner is Map<String, dynamic>) return inner;
+      if (inner == null) return null;
+      return data;
+    }
+    return null;
+  }
+
+  /// «مخصّص لك»: GET /deals/recommended إن وُجد، وإلا فرز العميل
+  /// لنفس عروض GET /deals حسب اهتمامات المستخدم الفعلية.
+  Future<List<Deal>> recommendedDeals({
+    Set<String> savedCategoryIds = const {},
+    Set<String> followedStoreIds = const {},
+  }) async {
+    try {
+      final r = await _dio.get('/deals/recommended');
+      final list = _parseDealList(r.data);
+      if (list.isNotEmpty) return list;
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) throw ApiFailure.fromDio(e);
+    }
+    final all = await deals(sort: 'popular', limit: 30);
+    return rec.recommendedDeals(all,
+        savedCategoryIds: savedCategoryIds,
+        followedStoreIds: followedStoreIds);
+  }
+
+  /// «الأكثر رواجاً اليوم»: GET /deals/trending إن وُجد،
+  /// وإلا GET /deals?sort=popular (مشاهدات + أصوات).
+  Future<List<Deal>> trendingDeals() async {
+    try {
+      final r = await _dio.get('/deals/trending');
+      final list = _parseDealList(r.data);
+      if (list.isNotEmpty) return list;
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) throw ApiFailure.fromDio(e);
+    }
+    return deals(sort: 'popular', limit: 20);
+  }
+
+  /// البحث بالباركود/QR: GET /deals/by-barcode إن وُجد، وإلا
+  /// GET /deals?search=<الكود> ثم مطابقة qr_barcode_value أو promo_code.
+  Future<Deal?> dealByBarcode(String code) async {
+    final trimmed = code.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final r = await _dio
+          .get('/deals/by-barcode', queryParameters: {'code': trimmed});
+      final d = _parseDataObject(r.data);
+      if (d != null && d['id'] != null) return Deal.fromJson(d);
+      // السيرفر ردّ بلا عرض — لا نعود للبحث النصي إلا إن كان الرد فارغاً
+      // فعلاً (deal == null)، فيُكمل البحث أدناه.
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) throw ApiFailure.fromDio(e);
+    }
+    final found = await deals(search: trimmed, limit: 20);
+    for (final d in found) {
+      if (d.qrValue == trimmed ||
+          d.promoCode == trimmed ||
+          d.id == trimmed) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  /// سجل سعر العرض: GET /deals/:id/price-history — السيرفر يردّ
+  /// {lowest_price, highest_price, history: [{discounted_price,
+  /// recorded_at}]}؛ وإلا سجل الأسعار المشاهَدة فعلياً على الجهاز.
+  Future<List<PricePoint>> priceHistory(String dealId) async {
+    try {
+      final r = await _dio.get('/deals/$dealId/price-history');
+      final obj = _parseDataObject(r.data);
+      final raw = obj?['history'];
+      if (raw is List && raw.isNotEmpty) {
+        final points = raw.map((e) {
+          final m = e as Map<String, dynamic>;
+          final price = m['discounted_price'] ?? m['price'];
+          return PricePoint(
+            price: ((price ?? 0) as num).toDouble(),
+            at: DateTime.tryParse(
+                    (m['recorded_at'] ?? m['at'])?.toString() ?? '') ??
+                DateTime.now(),
+          );
+        }).toList()
+          ..sort((a, b) => a.at.compareTo(b.at));
+        return points;
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) throw ApiFailure.fromDio(e);
+    }
+    return UserData.instance.priceHistory(dealId);
+  }
+
+  /// مقارنة عروض: GET /deals/compare?ids= إن وُجد، وإلا
+  /// GET /deals/:id لكل عرض — بيانات حقيقية من السيرفر.
+  Future<List<Deal>> compareDeals(List<String> ids) async {
+    if (ids.isEmpty) return [];
+    try {
+      final r = await _dio
+          .get('/deals/compare', queryParameters: {'ids': ids.join(',')});
+      final list = _parseDealList(r.data);
+      if (list.isNotEmpty) return list;
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) throw ApiFailure.fromDio(e);
+    }
+    final out = <Deal>[];
+    for (final id in ids) {
+      try {
+        out.add(await dealDetail(id));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  /// رصيد النقاط من السيرفر: GET /users/me/points إن وُجد،
+  /// وإلا null فيعرض التطبيق سجل النقاط المحلي.
+  Future<int?> pointsBalance() async {
+    try {
+      final r = await _dio.get('/users/me/points');
+      final d = r.data;
+      if (d is Map) {
+        final v = d['points_balance'] ?? d['balance'] ?? d['points'];
+        if (v is num) return v.toInt();
+      }
+      if (d is num) return d.toInt();
+      return null;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return null;
+      throw ApiFailure.fromDio(e);
+    }
+  }
+
+  /// لوحة التاجر المتقدمة: GET /merchants/dashboard/advanced — يردّ
+  /// {totals, views_curve_7d: [{stat_date, views, ...}], best_deal, ...}.
+  /// ملاحظة: الاستجابة مغلّفة {success, data} فيُفكّ الغلاف هنا.
+  Future<Map<String, dynamic>> merchantAdvanced() async {
+    try {
+      final r = await _dio.get('/merchants/dashboard/advanced');
+      return _parseDataObject(r.data) ?? {};
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return {};
+      throw ApiFailure.fromDio(e);
+    }
+  }
+
+  // ── المجموعات (سيرفر v2) ─────────────────────────────────────────────
+  Future<List<UserCollection>> listCollections() async {
+    final r = await _dio.get('/collections');
+    final data = r.data;
+    List<dynamic> raw = const [];
+    if (data is Map<String, dynamic>) {
+      final inner = data['data'];
+      if (inner is List) raw = inner;
+    }
+    return raw
+        .map((e) => UserCollection.fromServer(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<UserCollection> createCollectionServer(String name) async {
+    final r = await _dio.post('/collections',
+        data: {'name_ar': name, 'is_public': false});
+    final obj = _parseDataObject(r.data);
+    if (obj == null) throw const ApiFailure('تعذّر إنشاء المجموعة');
+    return UserCollection.fromServer(obj);
+  }
+
+  Future<void> renameCollectionServer(String id, String name) async {
+    await _dio.patch('/collections/$id', data: {'name_ar': name});
+  }
+
+  Future<void> deleteCollectionServer(String id) async {
+    await _dio.delete('/collections/$id');
+  }
+
+  Future<void> addDealToCollectionServer(
+      String collectionId, String dealId) async {
+    await _dio.post('/collections/$collectionId/deals',
+        data: {'deal_id': dealId});
+  }
+
+  Future<void> removeDealFromCollectionServer(
+      String collectionId, String dealId) async {
+    await _dio.delete('/collections/$collectionId/deals/$dealId');
+  }
+
+  Future<List<Deal>> collectionDeals(String collectionId) async {
+    final r = await _dio.get('/collections/$collectionId/deals');
+    return _parseDealList(r.data);
+  }
+
+  // ── مراجعات المتاجر (سيرفر v2) ────────────────────────────────────────
+  Future<({double average, int count, List<StoreReview> reviews})>
+      storeReviews(String storeId) async {
+    final r = await _dio.get('/stores/$storeId/reviews');
+    final obj = _parseDataObject(r.data) ?? {};
+    final raw = obj['reviews'];
+    final reviews = <StoreReview>[];
+    if (raw is List) {
+      for (final e in raw) {
+        reviews.add(StoreReview.fromServer(
+            e as Map<String, dynamic>, storeId, ''));
+      }
+    }
+    return (
+      average: ((obj['average_rating'] ?? 0) as num).toDouble(),
+      count: ((obj['reviews_count'] ?? reviews.length) as num).toInt(),
+      reviews: reviews,
+    );
+  }
+
+  Future<StoreReview> addStoreReview(
+      String storeId, int rating, String text) async {
+    final r = await _dio.post('/stores/$storeId/reviews', data: {
+      'rating': rating,
+      'content': text,
+      'photos': <String>[],
+    });
+    final obj = _parseDataObject(r.data);
+    if (obj == null) throw const ApiFailure('تعذّرت إضافة المراجعة');
+    return StoreReview.fromServer(obj, storeId, '');
+  }
+
+  // ── النقاط والمشاركة (سيرفر v2) ───────────────────────────────────────
+  /// {balance, history} من GET /users/me/points.
+  Future<({int balance, List<PointEntry> history})> pointsData() async {
+    final r = await _dio.get('/users/me/points');
+    final obj = _parseDataObject(r.data) ?? {};
+    final raw = obj['history'];
+    final history = <PointEntry>[];
+    if (raw is List) {
+      for (final e in raw) {
+        history.add(PointEntry.fromServer(e as Map<String, dynamic>));
+      }
+    }
+    return (
+      balance: ((obj['balance'] ?? 0) as num).toInt(),
+      history: history,
+    );
+  }
+
+  /// مشاركة عرض: POST /deals/:id/share — يمنح السيرفر +3 نقاط
+  /// لأول مشاركة لكل عرض. يعيد {points_awarded, points_balance}.
+  Future<Map<String, dynamic>> shareDeal(String dealId) async {
+    final r = await _dio.post('/deals/$dealId/share');
+    return _parseDataObject(r.data) ?? {};
+  }
+
+  // ── تنبيهات انخفاض السعر (سيرفر v2) ───────────────────────────────────
+  Future<void> createPriceDropAlert(String dealId, double targetPrice) async {
+    await _dio.post('/alerts/price-drop', data: {
+      'deal_id': dealId,
+      'target_price': targetPrice,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listPriceDropAlerts() async {
+    final r = await _dio.get('/alerts/price-drop');
+    final data = r.data;
+    if (data is Map<String, dynamic> && data['data'] is List) {
+      return (data['data'] as List)
+          .map((e) => e as Map<String, dynamic>)
+          .toList();
+    }
+    return [];
+  }
+
+  Future<void> deletePriceDropAlert(String alertId) async {
+    await _dio.delete('/alerts/price-drop/$alertId');
   }
 }

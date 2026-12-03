@@ -451,6 +451,41 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                   ),
           ),
           const SizedBox(height: 20),
+          // ── مجموعاتي ونقاطي ──
+          GlassCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.folder_outlined,
+                      color: AppColors.emerald),
+                  title: const Text('مجموعاتي'),
+                  subtitle: const Text('قوائم عروضك — رمضان، إلكترونيات…'),
+                  trailing: const Icon(Icons.arrow_back_ios_new, size: 16),
+                  onTap: () => context.push('/collections'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading:
+                      const Icon(Icons.stars_outlined, color: AppColors.gold),
+                  title: const Text('نقاطي ومكافآتي'),
+                  subtitle: const Text('رصيدك ومستواك وسجل النقاط'),
+                  trailing: const Icon(Icons.arrow_back_ios_new, size: 16),
+                  onTap: () => context.push('/points'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.compare_arrows_outlined,
+                      color: AppColors.tealAccent),
+                  title: const Text('مقارنة العروض'),
+                  subtitle: const Text('قارن حتى 3 عروض جنباً إلى جنب'),
+                  trailing: const Icon(Icons.arrow_back_ios_new, size: 16),
+                  onTap: () => context.push('/compare'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
           // ── دخول التاجر ──
           GoldButton(
             label: user.isMerchant

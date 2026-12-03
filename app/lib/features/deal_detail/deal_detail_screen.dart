@@ -1,7 +1,10 @@
+import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -12,10 +15,12 @@ import 'package:deals_community/core/design_system.dart';
 import 'package:deals_community/core/models.dart';
 import 'package:deals_community/core/offline_cache.dart';
 import 'package:deals_community/core/providers.dart';
+import 'package:deals_community/core/user_data.dart';
 import 'package:deals_community/core/utils.dart';
 import 'package:deals_community/shared/widgets/category_chip.dart';
 import 'package:deals_community/shared/widgets/countdown_timer.dart';
 import 'package:deals_community/shared/widgets/glass_card.dart';
+import 'package:deals_community/shared/widgets/price_history_card.dart';
 import 'package:deals_community/shared/widgets/states.dart';
 
 /// شاشة تفاصيل العرض: معرض zoom، شروط، فروع بمسافات،
@@ -51,6 +56,19 @@ class _DealDetailScreenState extends ConsumerState<DealDetailScreen> {
     try {
       final deal = await ApiService.instance.dealDetail(widget.dealId);
       await OfflineCache.instance.cacheDealDetail(deal);
+      // سجل السعر المشاهَد فعلياً + فحص تنبيه انخفاض السعر.
+      if (deal.discountedPrice != null) {
+        await UserData.instance
+            .recordPrice(deal.id, deal.discountedPrice!);
+        final fired = await UserData.instance
+            .checkPriceAlert(deal.id, deal.discountedPrice!);
+        if (fired && mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            AppUtils.showSnack(context,
+                'انخفض سعر هذا العرض عن الحد الذي حددته — الآن ${AppUtils.price(deal.discountedPrice)}');
+          });
+        }
+      }
       return deal;
     } catch (e) {
       final cached = OfflineCache.instance.cachedDealDetail(widget.dealId);
@@ -161,6 +179,27 @@ class _DealDetailScreenState extends ConsumerState<DealDetailScreen> {
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  // حفظ QR دون اتصال: تفاصيل العرض + الكود في Hive.
+                  await OfflineCache.instance.cacheDealDetail(deal);
+                  if (deal.promoCode != null) {
+                    await OfflineCache.instance
+                        .saveCopiedCode(deal.id, deal.promoCode!);
+                  }
+                  if (ctx.mounted) {
+                    Navigator.pop(ctx);
+                    AppUtils.showSnack(context,
+                        'تم حفظ QR والكود — متاح دون اتصال من محفظتك');
+                  }
+                },
+                icon: const Icon(Icons.offline_pin_outlined),
+                label: const Text('حفظ QR دون اتصال'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
               child: FilledButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('تم'),
@@ -192,6 +231,7 @@ class _DealDetailScreenState extends ConsumerState<DealDetailScreen> {
     if (!_requireLogin()) return;
     AppUtils.hapticSuccess();
     try {
+      // السيرفر يمنح +5 نقاط لأول تصويت صحيح (pointsService).
       await ApiService.instance.vote(deal.id, type);
       _refresh();
       AppUtils.showSnack(
@@ -212,6 +252,7 @@ class _DealDetailScreenState extends ConsumerState<DealDetailScreen> {
       if (deal.saved) {
         await OfflineCache.instance.removeSavedDealId(deal.id);
       } else {
+        // السيرفر يمنح +2 نقطة لأول حفظ (pointsService).
         await OfflineCache.instance.addSavedDealId(deal.id);
       }
       ref.invalidate(savedDealsProvider);
@@ -225,10 +266,203 @@ class _DealDetailScreenState extends ConsumerState<DealDetailScreen> {
 
   Future<void> _share(Deal deal) async {
     final link = 'https://deals-sa.app/deals/${deal.id}';
+    // POST /deals/:id/share يمنح السيرفر +3 نقاط لأول مشاركة لكل عرض.
+    int? awarded;
+    try {
+      final res = await ApiService.instance.shareDeal(deal.id);
+      awarded = (res['points_awarded'] as num?)?.toInt();
+    } catch (_) {}
     await Share.share(
       '${deal.titleAr} — خصم ${deal.discountPercentage}% من ${deal.store?.nameAr ?? 'متجر'}\n$link',
       subject: deal.titleAr,
     );
+    if (mounted && awarded != null && awarded > 0) {
+      AppUtils.showSnack(context, 'تمت المشاركة — كسبت +$awarded نقاط');
+    }
+  }
+
+  /// مشاركة بصورة بطاقة عرض: تُرسم بطاقة حقيقية بالـ Canvas
+  /// (عنوان + خصم + أسعار + متجر + كود) وتُشارك كصورة PNG.
+  Future<void> _shareAsImage(Deal deal) async {
+    try {
+      const w = 1080.0;
+      const h = 1350.0;
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final bg = Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF006C35), Color(0xFF0B1712)],
+        ).createShader(const Rect.fromLTWH(0, 0, w, h));
+      canvas.drawRect(const Rect.fromLTWH(0, 0, w, h), bg);
+      void drawText(String text, double x, double y, double size,
+          Color color, FontWeight weight,
+          {double maxWidth = 920}) {
+        final builder = ui.ParagraphBuilder(
+          ui.ParagraphStyle(
+            fontSize: size,
+            fontWeight: weight,
+            textAlign: TextAlign.right,
+            maxLines: 3,
+          ),
+        )
+          ..pushStyle(ui.TextStyle(color: color))
+          ..addText(text);
+        final p = builder.build()
+          ..layout(ui.ParagraphConstraints(width: maxWidth));
+        canvas.drawParagraph(p, Offset(x, y));
+      }
+
+      drawText('مجتمع التخفيضات والعروض', 80, 70, 44,
+          const Color(0xFFE8C766), FontWeight.w800);
+      drawText('خصم ${deal.discountPercentage}%',
+          80, 260, 150, Colors.white, FontWeight.w900);
+      drawText(deal.titleAr, 80, 470, 64, Colors.white, FontWeight.w700);
+      drawText(deal.store?.nameAr ?? 'متجر', 80, 640, 48,
+          const Color(0xFFB7C2B8), FontWeight.w500);
+      if (deal.discountedPrice != null) {
+        drawText(AppUtils.price(deal.discountedPrice), 80, 760, 90,
+            const Color(0xFFE8C766), FontWeight.w900);
+      }
+      if (deal.originalPrice != null) {
+        drawText('بدلاً من ${AppUtils.price(deal.originalPrice)}', 80, 880,
+            44, const Color(0xFFB7C2B8), FontWeight.w400);
+      }
+      if (deal.promoCode != null) {
+        final badge = RRect.fromRectAndRadius(
+            const Rect.fromLTWH(80, 1000, 920, 120), const Radius.circular(24));
+        canvas.drawRRect(
+            badge, Paint()..color = const Color(0xFFC9A227));
+        drawText('الكود: ${deal.promoCode}', 80, 1022, 56,
+            const Color(0xFF14201A), FontWeight.w800);
+      }
+      drawText('https://deals-sa.app/deals/${deal.id}', 80, 1200, 36,
+          const Color(0xFFB7C2B8), FontWeight.w400);
+      final picture = recorder.endRecording();
+      final img = await picture.toImage(1080, 1350);
+      final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
+      if (bytes == null) return;
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/deal-${deal.id}.png');
+      await file.writeAsBytes(bytes.buffer.asUint8List());
+      // مشاركة سيرفرية أيضاً (+3 نقاط لأول مشاركة لكل عرض).
+      try {
+        await ApiService.instance.shareDeal(deal.id);
+      } catch (_) {}
+      await Share.shareXFiles([XFile(file.path)],
+          text: '${deal.titleAr} — خصم ${deal.discountPercentage}%');
+    } catch (e) {
+      if (!mounted) return;
+      AppUtils.showSnack(context, 'تعذّرت مشاركة الصورة: $e', isError: true);
+    }
+  }
+
+  Future<void> _toggleCompare(Deal deal) async {
+    final ok =
+        await ref.read(compareTrayProvider.notifier).toggle(deal.id);
+    if (!mounted) return;
+    if (!ok) {
+      AppUtils.showSnack(context, 'المقارنة تتسع لـ 3 عروض كحد أقصى',
+          isError: true);
+      return;
+    }
+    AppUtils.showSnack(
+        context,
+        ref.read(compareTrayProvider).contains(deal.id)
+            ? 'أُضيف العرض للمقارنة'
+            : 'أُزيل العرض من المقارنة');
+  }
+
+  /// إضافة العرض إلى مجموعة: إنشاء مجموعة جديدة أو اختيار موجودة.
+  /// السيرفر أولاً (POST /collections/:id/deals) مع بديل محلي.
+  Future<void> _addToCollection(Deal deal) async {
+    if (!_requireLogin()) return;
+    List<UserCollection> collections;
+    try {
+      collections = await ApiService.instance.listCollections();
+    } catch (_) {
+      collections = UserData.instance.collections();
+    }
+    String? chosen;
+    var createNew = false;
+    final nameCtrl = TextEditingController();
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('أضف إلى مجموعة',
+                  style: TextStyle(fontSize: 18, fontWeight: AppType.bold)),
+              const SizedBox(height: 12),
+              if (collections.isEmpty)
+                const Text('لا مجموعات بعد — أنشئ أول مجموعة:'),
+              for (final c in collections)
+                ListTile(
+                  leading: const Icon(Icons.folder_outlined),
+                  title: Text(c.name),
+                  subtitle: Text('${c.count} عرض'),
+                  onTap: () => Navigator.pop(ctx, c.id),
+                ),
+              const Divider(),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                          hintText: 'اسم مجموعة جديدة…'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () {
+                      if (nameCtrl.text.trim().isEmpty) return;
+                      createNew = true;
+                      Navigator.pop(ctx, '__new__');
+                    },
+                    child: const Text('إنشاء'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (result == null) return;
+    if (result == '__new__' && createNew) {
+      UserCollection created;
+      try {
+        created = await ApiService.instance
+            .createCollectionServer(nameCtrl.text);
+      } catch (_) {
+        created = await UserData.instance
+            .createCollection(nameCtrl.text, 'folder');
+      }
+      try {
+        await ApiService.instance
+            .addDealToCollectionServer(created.id, deal.id);
+      } catch (_) {
+        await UserData.instance.addDealToCollection(created.id, deal.id);
+      }
+      chosen = created.id;
+    } else {
+      chosen = result;
+      try {
+        await ApiService.instance
+            .addDealToCollectionServer(chosen, deal.id);
+      } catch (_) {
+        await UserData.instance.addDealToCollection(chosen, deal.id);
+      }
+    }
+    if (!mounted) return;
+    AppUtils.showSnack(context, 'تمت إضافة العرض إلى المجموعة');
   }
 
   Future<void> _reportDeal(Deal deal) async {
@@ -371,9 +605,29 @@ class _DealDetailScreenState extends ConsumerState<DealDetailScreen> {
                 tooltip: 'حفظ',
               ),
               IconButton(
+                icon: Icon(
+                  Icons.compare_arrows_outlined,
+                  color: ref.watch(compareTrayProvider).contains(deal.id)
+                      ? AppColors.gold
+                      : null,
+                ),
+                onPressed: () => _toggleCompare(deal),
+                tooltip: 'قارن',
+              ),
+              IconButton(
+                icon: const Icon(Icons.create_new_folder_outlined),
+                onPressed: () => _addToCollection(deal),
+                tooltip: 'أضف إلى مجموعة',
+              ),
+              IconButton(
                 icon: const Icon(Icons.share_outlined),
                 onPressed: () => _share(deal),
                 tooltip: 'مشاركة',
+              ),
+              IconButton(
+                icon: const Icon(Icons.image_outlined),
+                onPressed: () => _shareAsImage(deal),
+                tooltip: 'مشاركة بصورة بطاقة',
               ),
               IconButton(
                 icon: const Icon(Icons.flag_outlined),
@@ -470,11 +724,17 @@ class _DealDetailScreenState extends ConsumerState<DealDetailScreen> {
                             Row(
                               children: [
                                 Flexible(
-                                  child: Text(
-                                    store?.nameAr ?? 'متجر',
-                                    style: theme.textTheme.titleLarge,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: InkWell(
+                                    onTap: store == null
+                                        ? null
+                                        : () => context.push(
+                                            '/stores/${store.id}?name=${Uri.encodeComponent(store.nameAr)}'),
+                                    child: Text(
+                                      '${store?.nameAr ?? 'متجر'}  ›',
+                                      style: theme.textTheme.titleLarge,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
                                 ),
                                 if (store?.verified == true) ...[
@@ -529,6 +789,63 @@ class _DealDetailScreenState extends ConsumerState<DealDetailScreen> {
                       if (deal.expiresAt != null)
                         CountdownTimer(expiresAt: deal.expiresAt!),
                     ],
+                  ),
+                  const SizedBox(height: 16),
+                  // سجل السعر + تنبيه انخفاض السعر
+                  FutureBuilder<List<PricePoint>>(
+                    future: ApiService.instance
+                        .priceHistory(deal.id)
+                        .catchError((_) => <PricePoint>[]),
+                    builder: (context, hsnap) {
+                      final history = hsnap.data ?? [];
+                      final hasAlert =
+                          UserData.instance.hasPriceAlert(deal.id);
+                      return PriceHistoryCard(
+                        history: history,
+                        currentPrice: deal.discountedPrice,
+                        hasAlert: hasAlert,
+                        onToggleAlert: () async {
+                          if (hasAlert) {
+                            // حذف سيرفري أولاً (يبحث عن التنبيه بالعرض)،
+                            // ثم محلياً دائماً.
+                            try {
+                              final alerts = await ApiService.instance
+                                  .listPriceDropAlerts();
+                              for (final a in alerts) {
+                                if (a['deal_id'] == deal.id) {
+                                  await ApiService.instance
+                                      .deletePriceDropAlert(
+                                          a['id'].toString());
+                                }
+                              }
+                            } catch (_) {}
+                            await UserData.instance
+                                .removePriceAlert(deal.id);
+                            if (mounted) {
+                              AppUtils.showSnack(
+                                  context, 'تم إلغاء تنبيه انخفاض السعر');
+                              setState(() {});
+                            }
+                          } else {
+                            final threshold =
+                                (deal.discountedPrice ?? 0) * 0.95;
+                            // POST /alerts/price-drop (سيرفر v2) + نسخة محلية
+                            // للفحص الفوري عند فتح العرض دون اتصال.
+                            try {
+                              await ApiService.instance.createPriceDropAlert(
+                                  deal.id, threshold);
+                            } catch (_) {}
+                            await UserData.instance
+                                .setPriceAlert(deal.id, threshold);
+                            if (mounted) {
+                              AppUtils.showSnack(context,
+                                  'سننبهك إن انخفض السعر عن ${AppUtils.price(threshold)}');
+                              setState(() {});
+                            }
+                          }
+                        },
+                      );
+                    },
                   ),
                   const SizedBox(height: 12),
                   Wrap(

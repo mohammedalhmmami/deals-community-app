@@ -6,6 +6,7 @@ import 'package:deals_community/core/api_service.dart';
 import 'package:deals_community/core/design_system.dart';
 import 'package:deals_community/core/models.dart';
 import 'package:deals_community/core/utils.dart';
+import 'package:deals_community/features/merchant/views_chart.dart';
 import 'package:deals_community/shared/widgets/deal_card.dart';
 import 'package:deals_community/shared/widgets/glass_card.dart';
 import 'package:deals_community/shared/widgets/states.dart';
@@ -24,12 +25,15 @@ class _MerchantDashboardScreenState
     extends ConsumerState<MerchantDashboardScreen> {
   late Future<Map<String, dynamic>> _dashFuture;
   late Future<List<Deal>> _dealsFuture;
+  late Future<Map<String, dynamic>> _advancedFuture;
 
   @override
   void initState() {
     super.initState();
     _dashFuture = ApiService.instance.merchantDashboard();
     _dealsFuture = _loadMerchantDeals();
+    _advancedFuture =
+        ApiService.instance.merchantAdvanced().catchError((_) => <String, dynamic>{});
   }
 
   /// عروض التاجر من استجابة لوحة التحكم نفسها (deals/my_deals)؛
@@ -51,6 +55,8 @@ class _MerchantDashboardScreenState
     setState(() {
       _dashFuture = ApiService.instance.merchantDashboard();
       _dealsFuture = _loadMerchantDeals();
+      _advancedFuture =
+          ApiService.instance.merchantAdvanced().catchError((_) => <String, dynamic>{});
     });
   }
 
@@ -210,6 +216,21 @@ class _MerchantDashboardScreenState
                         ],
                       ),
                     );
+                  },
+                );
+              },
+            ),
+            const SizedBox(height: 20),
+            FutureBuilder<Map<String, dynamic>>(
+              future: _advancedFuture,
+              builder: (context, asnap) {
+                final advanced = asnap.data ?? {};
+                return FutureBuilder<List<Deal>>(
+                  future: _dealsFuture,
+                  builder: (context, dsnap) {
+                    final deals = dsnap.data ?? [];
+                    return MerchantViewsChart(
+                        advanced: advanced, deals: deals);
                   },
                 );
               },

@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>نستخدم الكاميرا لمسح باركود المنتج أو QR العرض داخل المتجر للعثور على خصمه فوراً.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>نستخدم مكتبة الصور لإرفاق صور من تجربتك عند كتابة مراجعة لمتجر.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>نستخدم موقعك لعرض العروض والتخفيضات القريبة منك على الخريطة وفي قائمتك.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

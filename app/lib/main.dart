@@ -5,10 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/offline_cache.dart';
 import 'core/router.dart';
 import 'core/theme.dart';
+import 'core/user_data.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await OfflineCache.instance.init();
+  await UserData.instance.init();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   runApp(const ProviderScope(child: DealsCommunityApp()));
 }

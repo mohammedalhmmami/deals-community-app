@@ -81,6 +81,7 @@ class _HomeTabHostState extends ConsumerState<HomeTabHost> {
       if (deal.saved) {
         await OfflineCache.instance.removeSavedDealId(deal.id);
       } else {
+        // السيرفر يمنح +2 نقطة لأول حفظ (pointsService) — بلا منح محلي مكرر.
         await OfflineCache.instance.addSavedDealId(deal.id);
       }
       ref.invalidate(dealsProvider);
@@ -97,12 +98,31 @@ class _HomeTabHostState extends ConsumerState<HomeTabHost> {
     if (!auth.isLoggedIn) return _requireLogin();
     AppUtils.hapticSuccess();
     try {
+      // السيرفر يمنح +5 نقاط لأول تصويت صحيح (pointsService).
       await ApiService.instance.vote(deal.id, 'valid');
       ref.invalidate(dealsProvider);
-      AppUtils.showSnack(context, 'شكراً — تم تسجيل تصويتك بأن العرض فعّال');
+      AppUtils.showSnack(
+          context, 'شكراً — تم تسجيل تصويتك بأن العرض فعّال');
     } catch (e) {
       AppUtils.showSnack(context, e.toString(), isError: true);
     }
+  }
+
+  Future<void> _toggleCompare(Deal deal) async {
+    final ok =
+        await ref.read(compareTrayProvider.notifier).toggle(deal.id);
+    if (!mounted) return;
+    if (!ok) {
+      AppUtils.showSnack(context, 'المقارنة تتسع لـ 3 عروض كحد أقصى',
+          isError: true);
+      return;
+    }
+    final count = ref.read(compareTrayProvider).length;
+    AppUtils.showSnack(
+        context,
+        ref.read(compareTrayProvider).contains(deal.id)
+            ? 'أُضيف العرض للمقارنة ($count/3)'
+            : 'أُزيل العرض من المقارنة');
   }
 
   void _openDeal(Deal deal) {
@@ -190,6 +210,11 @@ class _HomeTabHostState extends ConsumerState<HomeTabHost> {
                             ],
                           ),
                         ),
+                      ),
+                      IconButton(
+                        onPressed: () => context.push('/scan'),
+                        icon: const Icon(Icons.qr_code_scanner_outlined),
+                        tooltip: 'مسح باركود / QR',
                       ),
                       Stack(
                         children: [
@@ -323,6 +348,166 @@ class _HomeTabHostState extends ConsumerState<HomeTabHost> {
                   ),
                 ),
               ),
+              // ── مخصّص لك + الأكثر رواجاً اليوم ──
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            const SectionHeader(title: 'مخصّص لك'),
+                            const Spacer(),
+                            TextButton(
+                              onPressed: () => context.push('/for-you'),
+                              child: const Text('عرض الكل'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 290,
+                        child: ref.watch(recommendedProvider).when(
+                              data: (list) {
+                                if (list.isEmpty) {
+                                  return const Padding(
+                                    padding:
+                                        EdgeInsets.symmetric(horizontal: 16),
+                                    child: Text(
+                                        'احفظ عروضاً أو صوّت عليها لتظهر توصيات مخصصة لك هنا'),
+                                  );
+                                }
+                                return ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16),
+                                  itemCount: list.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(width: 12),
+                                  itemBuilder: (_, i) => SizedBox(
+                                    width: 270,
+                                    child: DealCard(
+                                      deal: list[i],
+                                      onTap: () => _openDeal(list[i]),
+                                      onSave: () => _toggleSave(list[i]),
+                                      onVoteValid: () => _voteValid(list[i]),
+                                      onCompare: () => _toggleCompare(list[i]),
+                                      inCompare: ref
+                                          .watch(compareTrayProvider)
+                                          .contains(list[i].id),
+                                    ),
+                                  ),
+                                );
+                              },
+                              loading: () => const Center(
+                                  child: CircularProgressIndicator()),
+                              error: (_, __) => const SizedBox(height: 8),
+                            ),
+                      ),
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.local_fire_department_outlined,
+                                color: AppColors.ruby, size: 20),
+                            const SizedBox(width: 6),
+                            Text('الأكثر رواجاً اليوم',
+                                style: theme.textTheme.titleMedium),
+                            const Spacer(),
+                            TextButton(
+                              onPressed: () => context.push('/for-you'),
+                              child: const Text('الكل'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 120,
+                        child: ref.watch(trendingProvider).when(
+                              data: (list) {
+                                if (list.isEmpty) return const SizedBox();
+                                return ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16),
+                                  itemCount: list.length > 5 ? 5 : list.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(width: 10),
+                                  itemBuilder: (_, i) {
+                                    final d = list[i];
+                                    return InkWell(
+                                      onTap: () => _openDeal(d),
+                                      borderRadius: BorderRadius.circular(
+                                          AppRadius.md),
+                                      child: Container(
+                                        width: 200,
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          gradient: AppColors.goldGradient,
+                                          borderRadius: BorderRadius.circular(
+                                              AppRadius.md),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                const Icon(
+                                                    Icons
+                                                        .local_fire_department,
+                                                    size: 16,
+                                                    color: Colors.white),
+                                                const SizedBox(width: 4),
+                                                Text('ترند #${i + 1}',
+                                                    style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontWeight:
+                                                            AppType.bold)),
+                                                const Spacer(),
+                                                Text('خصم ${d.discountPercentage}%',
+                                                    style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontWeight:
+                                                            AppType.bold)),
+                                              ],
+                                            ),
+                                            const Spacer(),
+                                            Text(
+                                              d.titleAr,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: AppType.bold),
+                                            ),
+                                            Text(
+                                              d.store?.nameAr ?? 'متجر',
+                                              style: const TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 12),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                              loading: () => const SizedBox(),
+                              error: (_, __) => const SizedBox(),
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               // ── Sort بار ──
               SliverToBoxAdapter(
                 child: Padding(
@@ -336,6 +521,7 @@ class _HomeTabHostState extends ConsumerState<HomeTabHost> {
                           ('discount', 'أعلى خصم'),
                           ('popular', 'الأكثر رواجاً اليوم'),
                           ('ending', 'ينتهي قريباً'),
+                          ('nearest', 'الأقرب أولاً'),
                         ])
                           Padding(
                             padding: const EdgeInsetsDirectional.only(end: 8),
@@ -345,6 +531,28 @@ class _HomeTabHostState extends ConsumerState<HomeTabHost> {
                               onSelected: (_) => ref
                                   .read(dealsFilterProvider.notifier)
                                   .update((f) => f.copyWith(sort: key)),
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 8),
+                          child: FilterChip(
+                            label: const Text('ينتهي اليوم'),
+                            selected: filter.endingToday,
+                            onSelected: (v) => ref
+                                .read(dealsFilterProvider.notifier)
+                                .update((f) => f.copyWith(endingToday: v)),
+                          ),
+                        ),
+                        if (ref.watch(compareTrayProvider).isNotEmpty)
+                          Padding(
+                            padding:
+                                const EdgeInsetsDirectional.only(end: 8),
+                            child: ActionChip(
+                              avatar: const Icon(Icons.compare_arrows_outlined,
+                                  size: 16),
+                              label: Text(
+                                  'قارن (${ref.watch(compareTrayProvider).length}/3)'),
+                              onPressed: () => context.push('/compare'),
                             ),
                           ),
                       ],
@@ -386,6 +594,9 @@ class _HomeTabHostState extends ConsumerState<HomeTabHost> {
                           onTap: () => _openDeal(d),
                           onSave: () => _toggleSave(d),
                           onVoteValid: () => _voteValid(d),
+                          onCompare: () => _toggleCompare(d),
+                          inCompare:
+                              ref.watch(compareTrayProvider).contains(d.id),
                         );
                       },
                     ),

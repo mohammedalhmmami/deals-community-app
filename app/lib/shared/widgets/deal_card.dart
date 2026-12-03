@@ -13,6 +13,8 @@ class DealCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onSave;
   final VoidCallback? onVoteValid;
+  final VoidCallback? onCompare;
+  final bool inCompare;
   final bool showDistance;
   const DealCard({
     super.key,
@@ -20,6 +22,8 @@ class DealCard extends StatelessWidget {
     this.onTap,
     this.onSave,
     this.onVoteValid,
+    this.onCompare,
+    this.inCompare = false,
     this.showDistance = true,
   });
 
@@ -269,6 +273,21 @@ class DealCard extends StatelessWidget {
                     Text('${deal.viewsCount}',
                         style: TextStyle(fontSize: 12, color: ink2)),
                     const Spacer(),
+                    if (onCompare != null)
+                      IconButton(
+                        onPressed: onCompare,
+                        icon: Icon(
+                          Icons.compare_arrows_outlined,
+                          color:
+                              inCompare ? AppColors.emerald : ink2,
+                        ),
+                        tooltip: inCompare
+                            ? 'في المقارنة — اضغط للإزالة'
+                            : 'قارن',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                      ),
+                    if (onCompare != null) const SizedBox(width: 12),
                     IconButton(
                       onPressed: onSave,
                       icon: Icon(

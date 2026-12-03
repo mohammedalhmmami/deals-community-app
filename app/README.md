@@ -49,9 +49,56 @@ lib/
     notifications/             # شاشة الإشعارات (جرس الرئيسية): تنبيهات + إعدادات geo
     profile/                   # نقاط + إحالة + محفظتي (4 تبويبات) + إعدادات + حذف حساب
     merchant/                  # تسجيل متجر + فرع على الخريطة + لوحة KPI + معالج عرض بخطوتين + ترويج Geo-Push
-  shared/widgets/              # deal_card, glass_card, states (تحميل/فارغ/خطأ/أوفلاين/رفض إذن)، countdown_timer، category_chip
+  shared/widgets/              # deal_card, glass_card, states (تحميل/فارغ/خطأ/أوفلاين/رفض إذن)، countdown_timer، category_chip، price_history_card
   l10n/app_strings.dart        # نصوص عربي/إنجليزي
+  features/
+    recommended/               # «مخصّص لك» + «الأكثر رواجاً اليوم» مع شارات ترند
+    scan/                      # ماسح باركود/QR بالكاميرا + إدخال يدوي
+    collections/               # مجموعاتي CRUD + تفاصيل المجموعة
+    points/                    # نقاطي ومكافآتي: رصيد + مستويات + سجل
+    store/                     # صفحة المتجر: مصداقية + تقييم نجوم + مراجعات مع صور
+    compare/                   # مقارنة حتى 3 عروض جنباً إلى جنب
+    merchant/views_chart.dart  # منحنى مشاهدات 7 أيام + أفضل عرض
 ```
+
+## المزايا المتقدمة (v1.1)
+
+كل مزية شاشة ومسار حقيقيان في GoRouter، وكل فعل مربوط بالـ API أو
+بتخزين محلي حقيقي (Hive) — بلا شاشات وهمية:
+
+| الميزة | المسار | كيف تعمل فعلياً |
+|---|---|---|
+| مخصّص لك | `/for-you` | `GET /deals/recommended` إن وُجد، وإلا فرز العميل لعروض `GET /deals?sort=popular` حسب تصنيفات محفوظاتك ومتاجرك (`core/recommendations.dart`) |
+| الأكثر رواجاً اليوم | قسم في `/for-you` + الرئيسية | `GET /deals/trending` إن وُجد، وإلا `GET /deals?sort=popular`؛ شارات ترند #1 ذهبية/#2 فضية/#3 برونزية |
+| ماسح باركود/QR | `/scan` | كاميرا حقيقية (`mobile_scanner`) + إدخال يدوي → `GET /deals/by-barcode` إن وُجد، وإلا مطابقة `qr_barcode_value`/`promo_code` في نتائج `GET /deals?search=`؛ و«لا عرض لهذا الكود» مع زر بحث مشابه |
+| سجل سعر العرض | قسم في `/deals/:id` | `GET /deals/:id/price-history` (سيرفر v2: `{history: [{discounted_price, recorded_at}]}`) + رسم بياني + زر «نبّهني عند انخفاض السعر» ينشئ تنبيهاً سيرفرياً `POST /alerts/price-drop` مع نسخة محلية تُفعَّل عند الانخفاض فعلاً؛ دون اتصال سجل أسعار مشاهَدة فعلياً على الجهاز |
+| مجموعاتي | `/collections` ، `/collections/:id` | CRUD كامل سيرفري (`/collections`: `name_ar`، `deals_count`) — إنشاء/تسمية/حذف وإضافة عروض من تفاصيل أي عرض؛ Hive بديل للضيف/دون اتصال |
+| نقاطي ومكافآتي | `/points` | `GET /users/me/points` (سيرفر v2: رصيد + سجل فعليان)؛ قيم السيرفر: تصويت +5، حفظ +2، مشاركة +3، مراجعة +10، تنبيه سعر متحقق +2؛ بلا منح محلي مكرر؛ مستويات برونزي/فضي/ذهبي/بلاتيني مع شريط تقدّم؛ دون اتصال يُعرض السجل المحلي |
+| تقييم المتجر | `/stores/:id` | نجوم 1–5 + نص + صور من المعرض (`image_picker`) — `GET/POST /stores/:id/reviews` (سيرفر v2: متوسط + عدد + قائمة؛ الصور تُرسَل `[]` لأن السيرفر يتوقع روابط URL، وتُحفظ الصور المحلية في نسخة الجهاز)؛ المشاركة تمنح +10 نقاط سيرفرياً |
+| مقارنة عروض | `/compare` | زر «قارن» في كل بطاقة عرض وتفاصيله (حتى 3) → `GET /deals/compare` (سيرفر v2: `{items, best}`)، وإلا `GET /deals/:id` لكل عرض؛ جدول سعر/خصم/مسافة/مصداقية/أصوات/انتهاء مع تمييز الأفضل |
+| لوحة تاجر متقدمة | قسم في `/merchant/dashboard` | منحنى مشاهدات 7 أيام من `GET /merchants/dashboard/advanced` (سيرفر v2: `views_curve_7d: [{stat_date, views, ...}]` + `best_deal`)، وإلا أعمدة مشاهدات حقيقية حسب العرض من لوحة التحكم |
+| فلتر «ينتهي اليوم» | الرئيسية | فلترة فعلية حسب تاريخ الانتهاء بعد جلب العروض |
+| ترتيب «الأقرب أولاً» | الرئيسية | فرز فعلي حسب `distance_meters` القادمة من PostGIS (الباكند لا يوفّر sort بهذا الاسم) |
+| مشاركة بصورة بطاقة | تفاصيل العرض | بطاقة PNG حقيقية تُرسم بالـ Canvas (عنوان + خصم + أسعار + كود + رابط) وتُشارك عبر `share_plus` |
+| حفظ QR دون اتصال | مودال QR في تفاصيل العرض | تفاصيل العرض + الكود تُحفظ في Hive وتُفتح دون اتصال من المحفظة |
+
+### تكامل السيرفر v2 (backend `0e6cfb0` — migration 002)
+كل endpoints المزايا المتقدمة موجودة الآن في الباكند وتُستخدم سيرفراً أولاً
+مع بديل حقيقي موثق في الجدول أعلاه (لا بيانات وهمية: كل بديل مبني من API
+موجود أو أفعال/أسعار حقيقية مسجلة على الجهاز):
+`GET /deals/recommended` ،`GET /deals/trending` (يردّ `{window, deals}`)،
+`GET /deals/by-barcode` (يردّ العرض أو `null`)،
+`GET /deals/:id/price-history` (`{lowest_price, highest_price, history}`)،
+`POST /alerts/price-drop` و`GET/DELETE /alerts/price-drop`،
+`/collections` CRUD كامل + `GET /collections/:id/deals`،
+`GET /users/me/points` (`{balance, history}`)،
+`POST /deals/:id/share` (+3 نقاط لأول مشاركة)،
+`GET/POST /stores/:id/reviews`،
+`GET /deals/compare` (`{items, best}`)،
+`GET /merchants/dashboard/advanced` (`views_curve_7d` + `best_deal`).
+ملاحظات: المشاركة تُمنح نقاطها من `POST /deals/:id/share` فقط (لا مشاركة
+محلية تُمنح نقاطاً)؛ ونسخ الكود لا يمنح نقاطاً في السيرفر؛ وصور المراجعات
+لا تُرفع لأن السيرفر يتوقع روابط URL — رفع الصور يحتاج endpoint مخصصاً.
 
 ## التقنيات (الأقوى المتاحة)
 
@@ -63,7 +110,9 @@ lib/
 | خريطة/موقع | flutter_map + Geolocator (stream بفلتر مسافة موفّر للبطارية) |
 | تخزين آمن | flutter_secure_storage (التوكن والملف فقط) |
 | أوفلاين | hive_flutter |
-| باركود | qr_flutter |
+| باركود | qr_flutter (عرض) + mobile_scanner (مسح بالكاميرا) |
+| صور مراجعات | image_picker |
+| ملفات مؤقتة | path_provider (صورة بطاقة المشاركة) |
 | خطوط | Google Fonts (Tajawal/Cairo) |
 
 ## التصميم — الاتجاه 8 (المعدّل)

@@ -317,6 +317,12 @@ class _SearchTabHostState extends ConsumerState<SearchTabHost> {
                 ),
                 const SizedBox(width: 8),
                 IconButton.filled(
+                  onPressed: () => context.push('/scan'),
+                  icon: const Icon(Icons.qr_code_scanner_outlined),
+                  tooltip: 'مسح باركود / QR',
+                ),
+                const SizedBox(width: 8),
+                IconButton.filled(
                   onPressed: _openFilters,
                   icon: const Icon(Icons.tune),
                   tooltip: 'الفلاتر',

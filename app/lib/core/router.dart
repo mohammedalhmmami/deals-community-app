@@ -3,11 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:deals_community/features/auth/auth_screen.dart';
 import 'package:deals_community/features/auth/otp_screen.dart';
+import 'package:deals_community/features/collections/collections_screen.dart';
+import 'package:deals_community/features/compare/compare_screen.dart';
 import 'package:deals_community/features/deal_detail/deal_detail_screen.dart';
 import 'package:deals_community/features/home/home_shell.dart';
 import 'package:deals_community/features/home/home_tab.dart';
 import 'package:deals_community/features/map/map_screen.dart';
+import 'package:deals_community/features/points/points_screen.dart';
+import 'package:deals_community/features/recommended/recommended_screen.dart';
+import 'package:deals_community/features/scan/scan_screen.dart';
 import 'package:deals_community/features/search/search_screen.dart';
+import 'package:deals_community/features/store/store_screen.dart';
 import 'package:deals_community/features/merchant/deal_wizard_screen.dart';
 import 'package:deals_community/features/merchant/merchant_dashboard_screen.dart';
 import 'package:deals_community/features/merchant/merchant_register_screen.dart';
@@ -126,6 +132,45 @@ final routerProvider = Provider<GoRouter>((ref) {
             );
           },
         ),
+      ),
+      GoRoute(
+        path: '/for-you',
+        name: 'forYou',
+        builder: (c, s) => const RecommendedScreen(),
+      ),
+      GoRoute(
+        path: '/scan',
+        name: 'scan',
+        builder: (c, s) => const ScanScreen(),
+      ),
+      GoRoute(
+        path: '/collections',
+        name: 'collections',
+        builder: (c, s) => const CollectionsScreen(),
+      ),
+      GoRoute(
+        path: '/collections/:id',
+        name: 'collectionDetail',
+        builder: (c, s) =>
+            CollectionDetailScreen(collectionId: s.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/points',
+        name: 'points',
+        builder: (c, s) => const PointsScreen(),
+      ),
+      GoRoute(
+        path: '/stores/:id',
+        name: 'store',
+        builder: (c, s) => StoreScreen(
+          storeId: s.pathParameters['id']!,
+          storeName: s.uri.queryParameters['name'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/compare',
+        name: 'compare',
+        builder: (c, s) => const CompareScreen(),
       ),
       GoRoute(
         path: '/merchant/register',
