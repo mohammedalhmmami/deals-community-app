@@ -1,0 +1,1149 @@
+openapi: 3.0.3
+info:
+  title: مجتمع التخفيضات والعروض الذكي — API
+  version: 1.0.0
+  description: >
+    Location-Based Deals & Community Discounts Platform (Saudi Arabia).
+    Base URL: http://localhost:3000/api/v1 — JWT Bearer — JSON عربي.
+    هذا الملف يطابق الكود في backend/src حرفياً.
+servers:
+  - url: http://localhost:3000/api/v1
+tags:
+  - name: Auth
+  - name: Geo
+  - name: Deals
+  - name: Alerts
+  - name: Merchants
+  - name: Admin
+  - name: Safety
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    LimitParam:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: يعيد الإرسال بنفس المفتاح دون مضاعفة العدادات (التتبع والتصويت).
+      schema: { type: string }
+  schemas:
+    ApiError:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, example: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, RATE_LIMITED, OTP_INVALID, OTP_EXPIRED, OTP_TOO_MANY_ATTEMPTS, ALREADY_VOTED, ALREADY_EXISTS, INVALID_STATE, INTERNAL_ERROR]
+            message: { type: string, example: "رمز التحقق غير صحيح" }
+            details: { type: object, nullable: true }
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        total_pages: { type: integer }
+    AuthTokens:
+      type: object
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        user:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            role: { type: string, enum: [shopper, merchant, admin] }
+            email: { type: string, nullable: true }
+            phone: { type: string, nullable: true }
+        is_new_user: { type: boolean }
+    City:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name_ar: { type: string, example: "الرياض" }
+        name_en: { type: string, example: "Riyadh" }
+        lat: { type: number, example: 24.7136 }
+        lng: { type: number, example: 46.6753 }
+        is_active: { type: boolean }
+    District:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        city_id: { type: string, format: uuid }
+        name_ar: { type: string, example: "الياسمين" }
+        name_en: { type: string, example: "Al Yasmin" }
+        lat: { type: number }
+        lng: { type: number }
+    Category:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name_ar: { type: string }
+        name_en: { type: string }
+        icon_name: { type: string }
+        color_hex: { type: string, pattern: "^#[0-9A-Fa-f]{6}$" }
+        sort_order: { type: integer }
+    Deal:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        store_id: { type: string, format: uuid }
+        store_name_ar: { type: string }
+        store_logo_url: { type: string, nullable: true }
+        store_verified: { type: boolean }
+        credibility_score: { type: string, example: "4.90" }
+        category_id: { type: string, format: uuid, nullable: true }
+        title_ar: { type: string }
+        description_ar: { type: string }
+        images: { type: array, items: { type: string } }
+        deal_type: { type: string, enum: [in_store, online, both] }
+        original_price: { type: string, nullable: true }
+        discounted_price: { type: string, nullable: true }
+        discount_percentage: { type: integer, minimum: 0, maximum: 100 }
+        promo_code: { type: string, nullable: true }
+        tags: { type: array, items: { type: string } }
+        status: { type: string, enum: [draft, pending_review, active, paused, expired, rejected] }
+        is_featured: { type: boolean }
+        expires_at: { type: string, format: date-time }
+        views_count: { type: integer }
+        valid_votes_count: { type: integer }
+        expired_votes_count: { type: integer }
+        distance_meters: { type: number, nullable: true }
+        district_name_ar: { type: string, nullable: true }
+        street_name_ar: { type: string, nullable: true }
+        is_saved: { type: boolean }
+        my_vote: { type: string, enum: [valid, expired_or_fake], nullable: true }
+    DealCreate:
+      type: object
+      required: [store_id, title_ar, discount_percentage, expires_at]
+      properties:
+        store_id: { type: string, format: uuid }
+        category_id: { type: string, format: uuid }
+        title_ar: { type: string, minLength: 3, maxLength: 300 }
+        description_ar: { type: string, maxLength: 5000 }
+        terms_ar: { type: string, maxLength: 5000 }
+        images: { type: array, items: { type: string, format: uri }, maxItems: 10 }
+        deal_type: { type: string, enum: [in_store, online, both], default: in_store }
+        original_price: { type: number, exclusiveMinimum: 0 }
+        discounted_price: { type: number, exclusiveMinimum: 0, description: "يجب أن يكون أقل من original_price، ونسبة الخصم تطابق السعرين ±2%" }
+        discount_percentage: { type: integer, minimum: 0, maximum: 100 }
+        promo_code: { type: string, maxLength: 50 }
+        external_url: { type: string, format: uri }
+        applies_to_all_branches: { type: boolean, default: true }
+        branch_ids: { type: array, items: { type: string, format: uuid } }
+        tags: { type: array, items: { type: string, maxLength: 50 }, maxItems: 10 }
+        geo_push_enabled: { type: boolean, default: false }
+        geo_push_radius_meters: { type: integer, minimum: 100, maximum: 50000, default: 1000 }
+        starts_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    SmartAlert:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        alert_type: { type: string, enum: [keyword, store, category] }
+        keyword: { type: string, nullable: true }
+        target_id: { type: string, format: uuid, nullable: true }
+        min_discount_percentage: { type: integer, nullable: true }
+        city_id: { type: string, format: uuid, nullable: true }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+    NotificationSettings:
+      type: object
+      properties:
+        geo_alerts_enabled: { type: boolean }
+        geo_radius_meters: { type: integer, minimum: 100, maximum: 50000 }
+        max_daily_geo_pushes: { type: integer, minimum: 0, maximum: 10 }
+        quiet_hours_start: { type: string, example: "23:00" }
+        quiet_hours_end: { type: string, example: "08:00" }
+        enabled_category_ids: { type: array, items: { type: string, format: uuid } }
+        fcm_tokens: { type: array, items: { type: string } }
+        last_geo_push_at: { type: string, format: date-time, nullable: true }
+        daily_geo_push_count: { type: integer }
+paths:
+  /health:
+    get:
+      summary: Health check (خارج /api/v1 — على الجذر)
+      responses:
+        "200":
+          description: DB متصلة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      status: { type: string, example: ok }
+                      db: { type: string, example: up }
+                      redis: { type: string, example: up }
+  /auth/otp/send:
+    post:
+      tags: [Auth]
+      summary: إرسال رمز OTP (6 أرقام، 5 دقائق) — حد 5 طلبات/دقيقة
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string, pattern: "^\\+9665\\d{8}$", example: "+966500000001" }
+      responses:
+        "200":
+          description: أُرسل الرمز
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      expires_in_seconds: { type: integer, example: 300 }
+        "400": { description: OTP_INVALID / VALIDATION_ERROR, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+        "429": { description: RATE_LIMITED, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: تحقق من OTP وإنشاء/دخول الحساب
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string, pattern: "^\\+9665\\d{8}$" }
+                code: { type: string, pattern: "^\\d{6}$" }
+                full_name: { type: string, minLength: 2, maxLength: 200 }
+      responses:
+        "200":
+          description: tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/AuthTokens" }
+        "400": { description: OTP_INVALID / OTP_EXPIRED, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: دخول بالبريد وكلمة المرور
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/AuthTokens" }
+        "401": { description: UNAUTHORIZED, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /auth/social:
+    post:
+      tags: [Auth]
+      summary: دخول Apple / Google — يُتحقق من id_token عبر JWKS (Apple) أو tokeninfo (Google)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, id_token]
+              properties:
+                provider: { type: string, enum: [apple, google] }
+                id_token: { type: string, minLength: 10 }
+                full_name: { type: string }
+                email: { type: string, format: email }
+      responses:
+        "200":
+          description: tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/AuthTokens" }
+        "401": { description: UNAUTHORIZED, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: تدوير refresh token (القديم أحادي الاستخدام)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: tokens جديدة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      access_token: { type: string }
+                      refresh_token: { type: string }
+        "401": { description: UNAUTHORIZED, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /auth/account:
+    delete:
+      tags: [Auth]
+      summary: حذف الحساب نهائياً (soft delete + طمس PII)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: حُذف
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      deleted: { type: boolean, example: true }
+        "401": { description: UNAUTHORIZED, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /cities:
+    get:
+      tags: [Geo]
+      summary: قائمة المدن النشطة
+      responses:
+        "200":
+          description: مدن
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: "#/components/schemas/City" } }
+  /cities/{id}/districts:
+    get:
+      tags: [Geo]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: أحياء المدينة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: "#/components/schemas/District" } }
+  /categories:
+    get:
+      tags: [Geo]
+      summary: التصنيفات الثمانية
+      responses:
+        "200":
+          description: فئات
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: "#/components/schemas/Category" } }
+  /geo/reverse-geocode:
+    post:
+      tags: [Geo]
+      summary: أقرب حي ومدينة لإحداثيات (PostGIS، بلا مزود خارجي)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng]
+              properties:
+                lat: { type: number, minimum: -90, maximum: 90 }
+                lng: { type: number, minimum: -180, maximum: 180 }
+      responses:
+        "200":
+          description: المدينة والحي
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      city: { $ref: "#/components/schemas/City" }
+                      district: { $ref: "#/components/schemas/District" }
+                      formatted_address: { type: string, example: "الياسمين، الرياض" }
+  /geo/heartbeat:
+    post:
+      tags: [Geo]
+      summary: نبضة موقع (تغيير مهم فقط) — تضع job في طابور geo-push إن كانت التنبيهات مفعّلة
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng]
+              properties:
+                lat: { type: number }
+                lng: { type: number }
+                accuracy_meters: { type: number, minimum: 0 }
+      responses:
+        "200":
+          description: queued أو لا
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      queued: { type: boolean }
+  /deals:
+    get:
+      tags: [Deals]
+      summary: قائمة العروض النشطة مع فلاتر وترتيب
+      parameters:
+        - { name: city, in: query, schema: { type: string, format: uuid } }
+        - { name: district, in: query, schema: { type: string, format: uuid } }
+        - { name: category, in: query, schema: { type: string, format: uuid } }
+        - { name: sort, in: query, schema: { type: string, enum: [latest, highest_discount, popular, ending_soon], default: latest } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: min_discount, in: query, schema: { type: integer, minimum: 0, maximum: 100 } }
+        - { name: deal_type, in: query, schema: { type: string, enum: [in_store, online, both] } }
+        - { name: verified_only, in: query, schema: { type: string, enum: ["true", "false"] } }
+        - { name: lat, in: query, schema: { type: number } }
+        - { name: lng, in: query, schema: { type: number } }
+        - { name: radius, in: query, schema: { type: integer, minimum: 100, maximum: 100000, default: 5000 } }
+        - { $ref: "#/components/parameters/PageParam" }
+        - { $ref: "#/components/parameters/LimitParam" }
+      responses:
+        "200":
+          description: عروض + meta
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: "#/components/schemas/Deal" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+  /deals/nearby:
+    get:
+      tags: [Deals]
+      summary: عروض قريبة — ST_DWithin + ST_Distance مرتبة بالمسافة
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number } }
+        - { name: lng, in: query, required: true, schema: { type: number } }
+        - { name: radius, in: query, schema: { type: integer, minimum: 100, maximum: 100000, default: 5000 } }
+        - { name: category, in: query, schema: { type: string, format: uuid } }
+        - { name: min_discount, in: query, schema: { type: integer, minimum: 0, maximum: 100 } }
+        - { $ref: "#/components/parameters/PageParam" }
+        - { $ref: "#/components/parameters/LimitParam" }
+      responses:
+        "200":
+          description: عروض قريبة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: "#/components/schemas/Deal" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+  /deals/saved:
+    get:
+      tags: [Deals]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/PageParam" }
+        - { $ref: "#/components/parameters/LimitParam" }
+      responses:
+        "200":
+          description: عروضي المحفوظة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: "#/components/schemas/Deal" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+  /deals/{id}:
+    get:
+      tags: [Deals]
+      summary: تفاصيل عرض (الفروع + المسافات + تصويتي + حفظي)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: lat, in: query, schema: { type: number } }
+        - { name: lng, in: query, schema: { type: number } }
+      responses:
+        "200":
+          description: عرض
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/Deal" }
+        "404": { description: NOT_FOUND, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /deals/{id}/track:
+    post:
+      tags: [Deals]
+      summary: تتبع ذري للعدادات (view | copy_code | map_click | external_click)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [view, copy_code, map_click, external_click] }
+      responses:
+        "200":
+          description: العدادات بعد الزيادة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      views_count: { type: integer }
+                      code_copies_count: { type: integer }
+                      map_clicks_count: { type: integer }
+                      external_clicks_count: { type: integer }
+  /deals/{id}/vote:
+    post:
+      tags: [Deals]
+      summary: تصويت واحد لكل مستخدم (upsert) — عند 5 أصوات expired_or_fake يتحول العرض إلى pending_review
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vote_type]
+              properties:
+                vote_type: { type: string, enum: [valid, expired_or_fake] }
+      responses:
+        "200":
+          description: العدادات والحالة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      valid_votes_count: { type: integer }
+                      expired_votes_count: { type: integer }
+                      status: { type: string }
+                      my_vote: { type: string }
+  /deals/{id}/comments:
+    get:
+      tags: [Deals]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/PageParam" }
+        - { $ref: "#/components/parameters/LimitParam" }
+      responses:
+        "200":
+          description: تعليقات
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { type: object } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+    post:
+      tags: [Deals]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        "201":
+          description: أُضيف التعليق
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /deals/{id}/save:
+    post:
+      tags: [Deals]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                saved: { type: boolean, default: true }
+      responses:
+        "200":
+          description: حالة الحفظ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      saved: { type: boolean }
+  /alerts:
+    get:
+      tags: [Alerts]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: تنبيهاتي الذكية
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: "#/components/schemas/SmartAlert" } }
+    post:
+      tags: [Alerts]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [alert_type]
+              properties:
+                alert_type: { type: string, enum: [keyword, store, category] }
+                keyword: { type: string, minLength: 2, maxLength: 200 }
+                target_id: { type: string, format: uuid }
+                min_discount_percentage: { type: integer, minimum: 0, maximum: 100 }
+                city_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: أُنشئ التنبيه
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/SmartAlert" }
+        "409": { description: ALREADY_EXISTS, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /alerts/{id}:
+    delete:
+      tags: [Alerts]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: حُذف التنبيه
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      deleted: { type: boolean, example: true }
+  /users/notification-settings:
+    get:
+      tags: [Alerts]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: إعدادات الإشعارات
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/NotificationSettings" }
+    patch:
+      tags: [Alerts]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                geo_alerts_enabled: { type: boolean }
+                geo_radius_meters: { type: integer, minimum: 100, maximum: 50000 }
+                max_daily_geo_pushes: { type: integer, minimum: 0, maximum: 10 }
+                quiet_hours_start: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+                quiet_hours_end: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+                enabled_category_ids: { type: array, items: { type: string, format: uuid } }
+                fcm_tokens: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: الإعدادات بعد التحديث
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { $ref: "#/components/schemas/NotificationSettings" }
+  /merchants/register:
+    post:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      summary: تسجيل متجر (يتحول دور المستخدم إلى merchant، الحالة pending)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name_ar, category_id]
+              properties:
+                name_ar: { type: string, minLength: 2, maxLength: 200 }
+                name_en: { type: string }
+                bio_ar: { type: string, maxLength: 2000 }
+                category_id: { type: string, format: uuid }
+                website_url: { type: string, format: uri }
+                instagram_handle: { type: string }
+                tiktok_handle: { type: string }
+                snapchat_handle: { type: string }
+                whatsapp_number: { type: string, pattern: "^\\+9665\\d{8}$" }
+                logo_url: { type: string, format: uri }
+                cover_url: { type: string, format: uri }
+      responses:
+        "201":
+          description: سُجّل المتجر
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /merchants/dashboard:
+    get:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      summary: لوحة التاجر — KPIs + آخر 50 عرضاً (دور merchant أو admin)
+      responses:
+        "200":
+          description: لوحة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      stores: { type: array, items: { type: object } }
+                      totals:
+                        type: object
+                        properties:
+                          views: { type: integer }
+                          code_copies: { type: integer }
+                          map_clicks: { type: integer }
+                          active_deals: { type: integer }
+                      deals: { type: array, items: { type: object } }
+        "403": { description: FORBIDDEN, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /merchants/branches:
+    post:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [store_id, branch_name_ar, city_id, lat, lng]
+              properties:
+                store_id: { type: string, format: uuid }
+                branch_name_ar: { type: string, minLength: 2, maxLength: 200 }
+                city_id: { type: string, format: uuid }
+                district_id: { type: string, format: uuid }
+                street_name_ar: { type: string }
+                formatted_address: { type: string }
+                lat: { type: number }
+                lng: { type: number }
+                working_hours: { type: object, additionalProperties: { type: string } }
+                phone: { type: string }
+      responses:
+        "201":
+          description: أُضيف الفرع
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /merchants/deals:
+    post:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      summary: إنشاء عرض — يذهب إلى pending_review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DealCreate" }
+      responses:
+        "201":
+          description: أُنشئ العرض
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+        "400": { description: VALIDATION_ERROR (سعر/نسبة غير متسقة), content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /merchants/deals/{id}:
+    patch:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      summary: تعديل عرض — يعيده إلى pending_review
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DealCreate" }
+      responses:
+        "200":
+          description: حُدّث العرض
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /merchants/deals/{id}/status:
+    post:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [paused, active, expired] }
+      responses:
+        "200":
+          description: الحالة الجديدة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /merchants/deals/{id}/promote:
+    post:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      summary: تفعيل باقة ترويج (featured_pin يثبّت العرض، geo_push_boost يفعّل الرادار)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [package_id, payment_source]
+              properties:
+                package_id: { type: string, format: uuid }
+                payment_source: { type: string, enum: [apple_iap, google_iap, web_portal, admin_grant] }
+                transaction_ref: { type: string }
+      responses:
+        "201":
+          description: فُعّلت الباقة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+        "422": { description: INVALID_STATE (العرض غير نشط), content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /merchants/packages:
+    get:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: باقات الترويج النشطة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { type: object } }
+  /reports:
+    post:
+      tags: [Safety]
+      security: [{ bearerAuth: [] }]
+      summary: الإبلاغ عن عرض/تعليق/متجر
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_type, target_id, reason]
+              properties:
+                target_type: { type: string, enum: [deal, comment, store] }
+                target_id: { type: string, format: uuid }
+                reason: { type: string, enum: [expired, fake_discount, spam, inappropriate, wrong_location] }
+                notes: { type: string, maxLength: 2000 }
+      responses:
+        "201":
+          description: سُجّل البلاغ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /users/{id}/block:
+    post:
+      tags: [Safety]
+      security: [{ bearerAuth: [] }]
+      summary: حظر مستخدم (admin فقط)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: حُظر
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      blocked: { type: boolean, example: true }
+        "403": { description: FORBIDDEN, content: { application/json: { schema: { $ref: "#/components/schemas/ApiError" } } } }
+  /admin/queue:
+    get:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      summary: طوابير الإشراف — متاجر بانتظار التوثيق + عروض بانتظار المراجعة + بلاغات مفتوحة
+      parameters:
+        - { $ref: "#/components/parameters/PageParam" }
+        - { $ref: "#/components/parameters/LimitParam" }
+      responses:
+        "200":
+          description: الطوابير
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      pending_stores: { type: array, items: { type: object } }
+                      pending_deals: { type: array, items: { type: object } }
+                      open_reports: { type: array, items: { type: object } }
+                      counts: { type: object }
+  /admin/stores/{id}/verify:
+    post:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [verified, rejected] }
+                badges: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: حالة التوثيق
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /admin/deals/curated:
+    post:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      summary: نشر عرض منسّق نيابة عن متجر (ينشر نشطاً مباشرة)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DealCreate" }
+      responses:
+        "201":
+          description: نُشر العرض
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /admin/deals/{id}/status:
+    patch:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, rejected, paused, expired] }
+      responses:
+        "200":
+          description: الحالة الجديدة
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }
+  /admin/reports/{id}/resolve:
+    post:
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [resolved, dismissed] }
+      responses:
+        "200":
+          description: حُلّ البلاغ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: object }

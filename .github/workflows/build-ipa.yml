@@ -1,0 +1,94 @@
+# Build unsigned IPA for "مجتمع التخفيضات والعروض الذكي" (Deals Community)
+# Runs on a macOS GitHub Actions runner — an IPA cannot be built on Linux
+# (Xcode is required), so this workflow is the only correct build path.
+# The IPA is UNSIGNED: install it on a real iPhone with SideStore / AltStore
+# using nebra's personal certificate, or sign it in Xcode with a paid
+# Apple Developer account for App Store distribution.
+name: Build IPA (unsigned)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/build-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    name: Flutter iOS IPA (unsigned, release)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze (must pass with zero errors)
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      # Production API base URL is injected at build time so the Release
+      # build never points at localhost. Set the repository variable
+      # API_BASE_URL (e.g. https://api.deals-sa.com/api/v1) before running;
+      # if it is unset the build keeps the app's built-in default instead
+      # of injecting an empty URL.
+      - name: Build IPA (release, unsigned)
+        run: |
+          set -e
+          ARGS=(--release --no-codesign)
+          if [ -n "${{ vars.API_BASE_URL }}" ]; then
+            ARGS+=(--dart-define=API_BASE_URL=${{ vars.API_BASE_URL }})
+            echo "Using API_BASE_URL from repository variable."
+          else
+            echo "::warning::API_BASE_URL repository variable is not set — Release build keeps the built-in default."
+          fi
+          flutter build ipa "${ARGS[@]}"
+
+      - name: Package unsigned IPA (fallback if flutter did not emit one)
+        run: |
+          set -e
+          APP_PATH="build/ios/iphoneos/Runner.app"
+          if [ -f "build/ios/ipa/Runner.ipa" ]; then
+            echo "IPA already produced by flutter build:"
+            ls -lh build/ios/ipa/
+            cp build/ios/ipa/*.ipa DealsCommunity-unsigned.ipa
+          elif [ -d "$APP_PATH" ]; then
+            echo "Packaging $APP_PATH into DealsCommunity-unsigned.ipa"
+            rm -rf Payload DealsCommunity-unsigned.ipa
+            mkdir -p Payload
+            cp -r "$APP_PATH" Payload/Runner.app
+            ditto -c -k --sequesterRsrc --keepParent Payload DealsCommunity-unsigned.ipa
+            ls -lh DealsCommunity-unsigned.ipa
+          else
+            echo "::error::No Runner.app found under build/ios/iphoneos — build failed"
+            find build/ios -maxdepth 3 -type d | head -n 30
+            exit 1
+          fi
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deals-ipa
+          path: app/DealsCommunity-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
