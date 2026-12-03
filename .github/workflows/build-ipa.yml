@@ -66,24 +66,34 @@ jobs:
           fi
           flutter build ipa "${ARGS[@]}"
 
-      - name: Package unsigned IPA (fallback if flutter did not emit one)
+      # With --no-codesign, `flutter build ipa` only produces the .xcarchive
+      # ("Codesigning disabled, skipping IPA") — it never emits an .ipa and
+      # never creates build/ios/iphoneos/Runner.app. The built .app lives
+      # inside the xcarchive at Products/Applications/Runner.app, so that
+      # is the primary packaging source here.
+      - name: Package unsigned IPA from the xcarchive
         run: |
           set -e
-          APP_PATH="build/ios/iphoneos/Runner.app"
+          package_app() {
+            echo "Packaging $1 into DealsCommunity-unsigned.ipa"
+            rm -rf Payload DealsCommunity-unsigned.ipa
+            mkdir -p Payload
+            cp -r "$1" Payload/Runner.app
+            ditto -c -k --sequesterRsrc --keepParent Payload DealsCommunity-unsigned.ipa
+            ls -lh DealsCommunity-unsigned.ipa
+            unzip -l DealsCommunity-unsigned.ipa | head -n 15
+          }
           if [ -f "build/ios/ipa/Runner.ipa" ]; then
             echo "IPA already produced by flutter build:"
             ls -lh build/ios/ipa/
             cp build/ios/ipa/*.ipa DealsCommunity-unsigned.ipa
-          elif [ -d "$APP_PATH" ]; then
-            echo "Packaging $APP_PATH into DealsCommunity-unsigned.ipa"
-            rm -rf Payload DealsCommunity-unsigned.ipa
-            mkdir -p Payload
-            cp -r "$APP_PATH" Payload/Runner.app
-            ditto -c -k --sequesterRsrc --keepParent Payload DealsCommunity-unsigned.ipa
-            ls -lh DealsCommunity-unsigned.ipa
+          elif [ -d "build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app" ]; then
+            package_app "build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
+          elif [ -d "build/ios/iphoneos/Runner.app" ]; then
+            package_app "build/ios/iphoneos/Runner.app"
           else
-            echo "::error::No Runner.app found under build/ios/iphoneos — build failed"
-            find build/ios -maxdepth 3 -type d | head -n 30
+            echo "::error::No Runner.app found (checked build/ios/ipa, the xcarchive, and build/ios/iphoneos) — build failed"
+            find build/ios -maxdepth 4 -type d | head -n 40
             exit 1
           fi
 
