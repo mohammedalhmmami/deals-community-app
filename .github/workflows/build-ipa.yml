@@ -42,7 +42,9 @@ jobs:
         run: flutter pub get
 
       - name: Analyze (must pass with zero errors)
-        run: flutter analyze
+        # Lint infos/warnings must not block the IPA build; only real
+        # errors fail. (flutter analyze exits 1 on warnings in 3.50.)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Run tests
         run: flutter test
