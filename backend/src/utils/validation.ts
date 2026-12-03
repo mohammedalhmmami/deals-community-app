@@ -51,8 +51,8 @@ export const DealsQuerySchema = PaginationSchema.extend({
   radius: z.coerce.number().int().min(100).max(100_000).default(5000),
 });
 export const NearbyQuerySchema = PaginationSchema.extend({
-  lat: LatSchema,
-  lng: LngSchema,
+  lat: z.coerce.number().min(-90).max(90),
+  lng: z.coerce.number().min(-180).max(180),
   radius: z.coerce.number().int().min(100).max(100_000).default(5000),
   category: UuidSchema.optional(),
   min_discount: z.coerce.number().int().min(0).max(100).optional(),
