@@ -16,6 +16,8 @@ tags:
   - name: Merchants
   - name: Admin
   - name: Safety
+  - name: Discovery
+  - name: Advanced
 components:
   securitySchemes:
     bearerAuth:
@@ -1147,3 +1149,314 @@ paths:
                 properties:
                   success: { type: boolean }
                   data: { type: object }
+
+  # ---------- Advanced (Migration 002) ----------
+  /deals/recommended:
+    get:
+      tags: [Discovery]
+      security: [{ bearerAuth: [] }]
+      summary: "توصيات مخصصة — نقاط: اهتمامات +30، فئات صوّت/حفظ +15، مدينة +20، حي +10، خصم ×0.30، مصداقية ×4، حداثة ≤7d +10/≤30d +5، شعبية ≤10، قرب ≤2كم +15/≤5كم +8"
+      parameters:
+        - { name: lat, in: query, schema: { type: number } }
+        - { name: lng, in: query, schema: { type: number } }
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: عروض مرتبة بـ recommendation_score
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/Deal" }
+                        - type: object
+                          properties:
+                            recommendation_score: { type: number }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+  /deals/trending:
+    get:
+      tags: [Discovery]
+      summary: الترند خلال 24 ساعة من أحداث حقيقية (أصوات ×10 + تعليقات ×5)؛ بلا نشاط يعود لأعلى التفاعل إجمالاً (window=all_time_fallback)
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: عروض رائجة مع window
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      window: { type: string, enum: ["24h", "all_time_fallback"] }
+                      deals: { type: array, items: { $ref: "#/components/schemas/Deal" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+  /deals/by-barcode:
+    get:
+      tags: [Discovery]
+      security: [{ bearerAuth: [] }]
+      summary: بحث بالباركود — يطابق qr_barcode_value ثم promo_code
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: تفاصيل العرض المطابق }
+        "404":
+          description: لا عرض بهذا الباركود
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+  /deals/compare:
+    get:
+      tags: [Discovery]
+      summary: مقارنة 2-4 عروض (سعر، خصم، مسافة، مصداقية) + الأفضل في كل محور
+      parameters:
+        - { name: ids, in: query, required: true, description: "UUIDs مفصولة بفاصلة", schema: { type: string } }
+        - { name: lat, in: query, schema: { type: number } }
+        - { name: lng, in: query, schema: { type: number } }
+      responses:
+        "200":
+          description: عناصر المقارنة + best {lowest_price, highest_discount, nearest, highest_credibility}
+        "404": { description: أقل من عرضين نشطين }
+  /deals/{id}/price-history:
+    get:
+      tags: [Advanced]
+      summary: سجل أسعار العرض + أدنى/أعلى سعر
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: history + lowest_price + highest_price
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      lowest_price: { type: string, nullable: true }
+                      highest_price: { type: string, nullable: true }
+                      history:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            discounted_price: { type: string, nullable: true }
+                            original_price: { type: string, nullable: true }
+                            discount_percentage: { type: integer, nullable: true }
+                            source: { type: string, enum: [deal_create, deal_update, snapshot] }
+                            recorded_at: { type: string, format: date-time }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+  /deals/{id}/share:
+    post:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: مشاركة عرض — +3 نقاط لأول مشاركة لكل عرض (dedupe)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: "{ shared: true, points_awarded, points_balance }"
+  /alerts/price-drop:
+    post:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: تنبيه انخفاض سعر — target_price أو min_drop_percent (واحد على الأقل)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deal_id]
+              properties:
+                deal_id: { type: string, format: uuid }
+                target_price: { type: number, exclusiveMinimum: 0 }
+                min_drop_percent: { type: integer, minimum: 1, maximum: 99 }
+      responses:
+        "201": { description: التنبيه (upsert لكل مستخدم+عرض) }
+    get:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: قائمة تنبيهات انخفاض السعر للمستخدم
+      responses:
+        "200": { description: التنبيهات }
+  /alerts/price-drop/{id}:
+    delete:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: حذف تنبيه انخفاض سعر
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: "{ deleted: true }" }
+  /collections:
+    get:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: مجموعات المستخدم (مع deals_count)
+      responses:
+        "200": { description: المجموعات }
+    post:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: إنشاء مجموعة
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name_ar]
+              properties:
+                name_ar: { type: string, maxLength: 200 }
+                description: { type: string, maxLength: 2000 }
+                is_public: { type: boolean, default: false }
+      responses:
+        "201": { description: المجموعة }
+  /collections/{id}:
+    get:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: مجموعة واحدة — العامة للجميع، الخاصة لمالكها فقط
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: المجموعة }
+        "403": { description: مجموعة خاصة }
+    patch:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: تعديل مجموعة (المالك فقط)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name_ar: { type: string, maxLength: 200 }
+                description: { type: string, maxLength: 2000 }
+                is_public: { type: boolean }
+      responses:
+        "200": { description: المجموعة المعدلة }
+    delete:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: حذف مجموعة (المالك فقط)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: "{ deleted: true }" }
+  /collections/{id}/deals:
+    get:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: عروض المجموعة (نفس قيود الرؤية)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200": { description: عروض المجموعة }
+    post:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: إضافة عرض للمجموعة (المالك فقط، بلا تكرار)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deal_id]
+              properties:
+                deal_id: { type: string, format: uuid }
+      responses:
+        "201": { description: "{ added: true|false }" }
+  /collections/{id}/deals/{dealId}:
+    delete:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: إزالة عرض من المجموعة (المالك فقط)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: dealId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: "{ deleted: true }" }
+  /users/me/points:
+    get:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: رصيد النقاط + سجل النقاط (تصويت صحيح +5، حفظ +2، مشاركة +3، تقييم +10، انخفاض سعر +2)
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200": { description: "{ balance, history }" }
+  /stores/{id}/reviews:
+    get:
+      tags: [Advanced]
+      summary: تقييمات المتجر + متوسط التقييم والعدد (مصداقية المتجر = المتوسط، عبر trigger)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200": { description: "{ average_rating, reviews_count, reviews }" }
+    post:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: تقييم متجر (1-5 نجوم + صور حتى 5) — واحد لكل مستخدم (upsert)، +10 نقاط لأول تقييم، وصاحب المتجر لا يقيّم متجره
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                content: { type: string, maxLength: 2000 }
+                photos: { type: array, items: { type: string, format: uri }, maxItems: 5 }
+      responses:
+        "201": { description: التقييم + النقاط الممنوحة }
+  /stores/{id}/reviews/{reviewId}:
+    delete:
+      tags: [Advanced]
+      security: [{ bearerAuth: [] }]
+      summary: حذف تقييمي (صاحبه فقط)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: "{ deleted: true }" }
+  /merchants/dashboard/advanced:
+    get:
+      tags: [Merchants]
+      security: [{ bearerAuth: [] }]
+      summary: إحصاءات تاجر متقدمة — منحنى مشاهدات 7 أيام (فرق لقطات يومية)، أفضل عرض، مصادر النقرات، توزيع الأصوات
+      parameters:
+        - { name: store_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: "{ totals, views_curve_7d, best_deal, click_sources, votes_split }"

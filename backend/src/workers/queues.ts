@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 
 export const GEO_PUSH_QUEUE = 'geo-push';
 export const EXPIRY_QUEUE = 'expiry';
+export const PRICE_DROP_QUEUE = 'price-drop';
 
 export interface GeoCheckInJob {
   userId: string;
@@ -14,6 +15,7 @@ export interface GeoCheckInJob {
 
 let geoPushQueue: Queue<GeoCheckInJob> | null = null;
 let expiryQueue: Queue | null = null;
+let priceDropQueue: Queue | null = null;
 
 function bullConnection(): Redis {
   // BullMQ requires maxRetriesPerRequest: null on its dedicated connection.
@@ -30,10 +32,20 @@ export function getExpiryQueue(): Queue {
   return expiryQueue;
 }
 
+export function getPriceDropQueue(): Queue {
+  if (!priceDropQueue) priceDropQueue = new Queue(PRICE_DROP_QUEUE, { connection: bullConnection() });
+  return priceDropQueue;
+}
+
 export async function scheduleRecurringJobs(): Promise<void> {
   const expiry = getExpiryQueue();
   await expiry.add('expire-deals', {}, {
     repeat: { every: 60_000 },
     jobId: 'expire-deals-every-minute',
+  });
+  const priceDrop = getPriceDropQueue();
+  await priceDrop.add('price-snapshot', {}, {
+    repeat: { every: 6 * 60 * 60 * 1000 },
+    jobId: 'price-snapshot-every-6h',
   });
 }

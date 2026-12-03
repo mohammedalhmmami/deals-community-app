@@ -6,6 +6,7 @@ import { generalRateLimit } from './middleware/rateLimit.js';
 import { authRoutes } from './routes/auth.js';
 import { geoRoutes } from './routes/geo.js';
 import { dealsRoutes } from './routes/deals.js';
+import { advancedRoutes } from './routes/advanced.js';
 import { alertsRoutes } from './routes/alerts.js';
 import { merchantsRoutes } from './routes/merchants.js';
 import { adminRoutes } from './routes/admin.js';
@@ -41,6 +42,7 @@ export function buildApp(): FastifyInstance {
     await api.register(authRoutes);
     await api.register(geoRoutes);
     await api.register(dealsRoutes);
+    await api.register(advancedRoutes);
     await api.register(alertsRoutes);
     await api.register(merchantsRoutes);
     await api.register(adminRoutes);

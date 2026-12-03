@@ -165,6 +165,43 @@ export const PromoteDealSchema = z.object({
   transaction_ref: z.string().trim().max(300).optional(),
 });
 
+// ---- Advanced: price history / price-drop / collections / reviews / discovery ----
+export const PriceDropAlertSchema = z.object({
+  deal_id: UuidSchema,
+  target_price: z.number().positive().optional(),
+  min_drop_percent: z.number().int().min(1).max(99).optional(),
+}).refine((v) => v.target_price !== undefined || v.min_drop_percent !== undefined, {
+  message: 'حدد target_price أو min_drop_percent واحداً على الأقل',
+});
+export const CollectionSchema = z.object({
+  name_ar: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).optional(),
+  is_public: z.boolean().default(false),
+});
+export const UpdateCollectionSchema = z.object({
+  name_ar: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+  is_public: z.boolean().optional(),
+}).refine((v) => Object.keys(v).length > 0, { message: 'لا يوجد ما يُحدَّث' });
+export const AddToCollectionSchema = z.object({ deal_id: UuidSchema });
+export const StoreReviewSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  content: z.string().trim().max(2000).optional(),
+  photos: z.array(z.string().url()).max(5).default([]),
+});
+export const CompareQuerySchema = z.object({
+  ids: z.string().trim().min(1).transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean))
+    .refine((arr) => arr.length >= 2 && arr.length <= 4, { message: 'قارن بين عرضين و4 عروض' })
+    .refine((arr) => arr.every((id) => /^[0-9a-f-]{36}$/i.test(id)), { message: 'معرّف عرض غير صالح' }),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+});
+export const BarcodeQuerySchema = z.object({ code: z.string().trim().min(1).max(200) });
+export const RecommendedQuerySchema = PaginationSchema.extend({
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+});
+
 // ---- Reports / admin ----
 export const CreateReportSchema = z.object({
   target_type: z.enum(['deal', 'comment', 'store']),

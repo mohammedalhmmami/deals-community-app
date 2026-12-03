@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import * as merchantsService from '../services/merchantsService.js';
+import { getAdvancedDashboard } from '../services/merchantAnalyticsService.js';
 import { requireAuth, requireUser, requireRole } from '../middleware/auth.js';
 import { writeRateLimit } from '../middleware/rateLimit.js';
 import { ok } from '../utils/pagination.js';
@@ -22,6 +23,12 @@ export async function merchantsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/merchants/dashboard', { preHandler: merchantGuard }, async (req, reply) => {
     const user = requireUser(req);
     return reply.send(ok(await merchantsService.getDashboard(user.id)));
+  });
+
+  app.get('/merchants/dashboard/advanced', { preHandler: merchantGuard }, async (req, reply) => {
+    const user = requireUser(req);
+    const q = z.object({ store_id: UuidSchema.optional() }).parse(req.query);
+    return reply.send(ok(await getAdvancedDashboard(user.id, q.store_id)));
   });
 
   app.post('/merchants/branches', { preHandler: merchantGuard }, async (req, reply) => {

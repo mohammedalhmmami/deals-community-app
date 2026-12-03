@@ -3,6 +3,7 @@ import { env } from '../config/env.js';
 import { ApiError, notFound } from '../utils/errors.js';
 import { toGeographyPoint, formatDistance } from '../utils/geo.js';
 import type { DealsQuery, NearbyQuery } from './types.js';
+import { awardPoints } from './pointsService.js';
 
 export interface DealListItem {
   id: string;
@@ -279,9 +280,14 @@ export async function voteDeal(
   dealId: string,
   userId: string,
   voteType: 'valid' | 'expired_or_fake',
-): Promise<{ valid_votes_count: number; expired_votes_count: number; status: string; my_vote: string }> {
+): Promise<{ valid_votes_count: number; expired_votes_count: number; status: string; my_vote: string; points_awarded: number }> {
   const deal = await query<{ status: string }>(`SELECT status FROM deals WHERE id = $1`, [dealId]);
   if (!deal.rows[0]) throw notFound('العرض');
+  // هل سبق للمستخدم التصويت؟ النقاط (+5) تُمنح لأول تصويت صحيح فقط.
+  const priorVote = await query<{ vote_type: string }>(
+    `SELECT vote_type FROM deal_votes WHERE deal_id = $1 AND user_id = $2`, [dealId, userId],
+  );
+  const isFirstValidVote = priorVote.rowCount === 0 && voteType === 'valid';
   // One vote per user per deal — enforced by UNIQUE(deal_id,user_id); upsert changes the vote.
   const result = await withTx(async (client) => {
     await client.query(
@@ -302,7 +308,11 @@ export async function voteDeal(
     }
     return row;
   });
-  return { ...result, my_vote: voteType };
+  // النقاط تُمنح بعد نجاح التصويت؛ dedupe في points_ledger يحمي من التكرار.
+  const points = isFirstValidVote
+    ? await awardPoints(userId, 'vote_valid', `vote:${dealId}`, { dealId })
+    : { awarded: false, points: 0, balance: 0 };
+  return { ...result, my_vote: voteType, points_awarded: points.points };
 }
 
 export async function listComments(dealId: string, page: number, limit: number): Promise<{ items: unknown[]; total: number }> {
@@ -336,7 +346,13 @@ export async function saveDeal(dealId: string, userId: string, saved: boolean): 
   const exists = await query(`SELECT 1 FROM deals WHERE id = $1`, [dealId]);
   if (exists.rowCount === 0) throw notFound('العرض');
   if (saved) {
-    await query(`INSERT INTO saved_deals (user_id, deal_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, dealId]);
+    const ins = await query(
+      `INSERT INTO saved_deals (user_id, deal_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [userId, dealId],
+    );
+    // +2 نقطة لأول حفظ فقط (rowCount=1 يعني إدراجاً جديداً، لا تكراراً).
+    if ((ins.rowCount ?? 0) === 1) {
+      await awardPoints(userId, 'save', `save:${dealId}`, { dealId });
+    }
   } else {
     await query(`DELETE FROM saved_deals WHERE user_id = $1 AND deal_id = $2`, [userId, dealId]);
   }

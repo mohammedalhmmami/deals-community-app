@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { query, withTx } from '../config/db.js';
 import { ApiError, notFound, forbidden } from '../utils/errors.js';
 import { toGeographyPoint } from '../utils/geo.js';
+import { recordPrice, recordPriceNow } from './priceService.js';
 
 function slugify(nameAr: string): string {
   const base = nameAr.trim().replace(/\s+/g, '-').replace(/[^\u0600-\u06FFa-zA-Z0-9-]/g, '');
@@ -131,6 +132,14 @@ export async function createDeal(userId: string, input: CreateDealInput, opts: {
     );
     const row = ins.rows[0] as { id: string } | undefined;
     if (!row) throw new ApiError('INTERNAL_ERROR', 'تعذر إنشاء العرض');
+    // أول صف في سجل الأسعار — أساس تتبع الانخفاض والمقارنة التاريخية.
+    if (input.discounted_price !== undefined) {
+      await recordPrice(client, row.id, {
+        discounted_price: input.discounted_price,
+        original_price: input.original_price ?? null,
+        discount_percentage: input.discount_percentage,
+      }, 'deal_create');
+    }
     if (!input.applies_to_all_branches) {
       for (const branchId of input.branch_ids) {
         await client.query(`INSERT INTO deal_branches (deal_id, branch_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [row.id, branchId]);
@@ -142,7 +151,9 @@ export async function createDeal(userId: string, input: CreateDealInput, opts: {
 }
 
 export async function updateDeal(userId: string, dealId: string, patch: Partial<CreateDealInput>): Promise<unknown> {
-  const deal = await query<{ store_id: string; status: string }>(`SELECT store_id, status FROM deals WHERE id = $1`, [dealId]);
+  const deal = await query<{ store_id: string; status: string; discounted_price: string | null; original_price: string | null; discount_percentage: number }>(
+    `SELECT store_id, status, discounted_price, original_price, discount_percentage FROM deals WHERE id = $1`, [dealId],
+  );
   const row = deal.rows[0];
   if (!row) throw notFound('العرض');
   await assertOwnsStore(userId, row.store_id);
@@ -169,10 +180,27 @@ export async function updateDeal(userId: string, dealId: string, patch: Partial<
   params.push(dealId);
   const res = await query(
     `UPDATE deals SET ${fields.join(', ')} WHERE id = $${params.length}
-     RETURNING id, title_ar, status, discount_percentage, expires_at, updated_at`,
+     RETURNING id, title_ar, status, discount_percentage, discounted_price, original_price, expires_at, updated_at`,
     params,
   );
-  return res.rows[0];
+  const updated = res.rows[0] as {
+    id: string; discounted_price: string | null; original_price: string | null; discount_percentage: number;
+  } | undefined;
+  // أي تغيير فعلي في السعر يُسجَّل في سجل الأسعار (أساس تنبيهات الانخفاض).
+  if (updated) {
+    const priceChanged =
+      (patch.discounted_price !== undefined && Number(row.discounted_price ?? NaN) !== patch.discounted_price) ||
+      (patch.original_price !== undefined && Number(row.original_price ?? NaN) !== patch.original_price) ||
+      (patch.discount_percentage !== undefined && row.discount_percentage !== patch.discount_percentage);
+    if (priceChanged) {
+      await recordPriceNow(updated.id, {
+        discounted_price: updated.discounted_price ? Number(updated.discounted_price) : null,
+        original_price: updated.original_price ? Number(updated.original_price) : null,
+        discount_percentage: updated.discount_percentage,
+      }, 'deal_update');
+    }
+  }
+  return updated;
 }
 
 export async function setDealStatus(userId: string, dealId: string, status: 'paused' | 'active' | 'expired'): Promise<unknown> {

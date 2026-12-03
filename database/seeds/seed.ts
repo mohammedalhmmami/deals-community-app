@@ -1,6 +1,6 @@
 /**
  * Seed runner — مجتمع التخفيضات والعروض الذكي
- * يشغّل database/migrations/001_init.sql ثم database/seeds/seed.sql،
+ * يشغّل database/migrations/001_init.sql ثم 002_advanced.sql ثم database/seeds/seed.sql،
  * يحدّث كلمات مرور الحسابات التجريبية (Demo1234!)،
  * ويدرج عرضي المراجعة (Cupertino / Mountain View) فقط عند
  * ENABLE_REVIEW_DEMO_DEALS=true.
@@ -45,9 +45,12 @@ async function main(): Promise<void> {
   await client.connect();
   try {
     const migration = readFileSync(join(__dirname, '..', 'migrations', '001_init.sql'), 'utf8');
+    const migration2 = readFileSync(join(__dirname, '..', 'migrations', '002_advanced.sql'), 'utf8');
     const seed = readFileSync(join(__dirname, 'seed.sql'), 'utf8');
     await client.query(migration);
     console.log('[seed] migration 001 applied');
+    await client.query(migration2);
+    console.log('[seed] migration 002 (advanced) applied');
     await client.query(seed);
     console.log('[seed] seed.sql applied (8 cities, 13 districts, 8 categories, 20 deals)');
     const hash = await bcrypt.hash('Demo1234!', 10);

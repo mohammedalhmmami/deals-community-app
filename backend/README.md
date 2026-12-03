@@ -16,7 +16,8 @@ cd backend
 npm install
 # قاعدة البيانات:
 psql "$DATABASE_URL" -f ../database/migrations/001_init.sql
-npm run seed                            # 8 مدن، 13 حياً، 8 فئات، 20 عرضاً
+psql "$DATABASE_URL" -f ../database/migrations/002_advanced.sql   # المزايا المتقدمة
+npm run seed                            # 8 مدن، 13 حياً، 8 فئات، 20 عرضاً + بيانات المزايا المتقدمة
 npm run dev                             # http://localhost:3000
 ```
 
@@ -36,8 +37,12 @@ src/
   utils/               errors (رموز موحّدة) · geo (PostGIS/Haversine) · otp (Redis/Map)
                        pagination · validation (كل DTOs بـ Zod) · idempotency
   services/            auth · deals · geo · alerts · merchants · admin (منطق الأعمال)
-  routes/              auth · geo · deals · alerts · merchants · admin · safety
+                       points (النقاط) · price (سجل الأسعار + تنبيهات الانخفاض)
+                       discovery (توصيات + ترند + باركود + مقارنة)
+                       collections · reviews (تقييم المتاجر) · merchantAnalytics
+  routes/              auth · geo · deals · advanced (كل المزايا المتقدمة) · alerts · merchants · admin · safety
   workers/             queues (BullMQ) · geoPushWorker (anti-spam) · expiryWorker (كل دقيقة)
+                       priceDropWorker (لقطة أسعار + تنبيهات انخفاض كل 6 ساعات)
 ```
 
 ## قواعد التصميم الملزمة
@@ -58,6 +63,28 @@ src/
   أقل من الحد اليومي (3) + آخر push قبل >4 ساعات + المتجر لم يُبلَّغ عنه خلال 7 أيام —
   ثم push واحد مجمّع عبر FCM.
 - **Auto-expiry:** عامل BullMQ كل دقيقة ينهي العروض والتثبيتات والرادار والترقيات المنتهية.
+- **سجل الأسعار (Migration 002):** `price_history` يُكتب عند إنشاء العرض وعند كل تغيير
+  سعر وفي لقطة دورية كل 6 ساعات؛ `GET /deals/:id/price-history` يعيد السجل +
+  أدنى/أعلى سعر. تنبيهات انخفاض السعر (`POST /alerts/price-drop` بهدف سعري أو
+  نسبة انخفاض) يفحصها العامل نفسه ويرسل push عبر FCM (بلا مفتاح: يُسجَّل فقط).
+- **التوصيات:** `GET /deals/recommended` بنقاط موضحة في الكود: اهتمامات +30،
+  فئات صوّت/حفظ +15، مدينة +20، حي +10، خصم ×0.30، مصداقية ×4، حداثة ≤7d +10
+  / ≤30d +5، شعبية ≤10، قرب ≤2كم +15 / ≤5كم +8. الترند `GET /deals/trending`
+  من أحداث 24 ساعة حقيقية (أصوات ×10 + تعليقات ×5)، مع fallback موثق.
+- **الباركود والمقارنة:** `GET /deals/by-barcode?code=` يطابق `qr_barcode_value`
+  ثم `promo_code`؛ `GET /deals/compare?ids=a,b,c` (2-4 عروض) مع الأفضل في كل محور.
+- **المجموعات:** CRUD كامل `/collections` + إضافة/إزالة عروض؛ العامة للجميع
+  والخاصة لمالكها فقط.
+- **النقاط (anti-spam على مستوى DB):** تصويت صحيح أول +5، حفظ +2، مشاركة +3،
+  تقييم +10، انخفاض سعر +2 — `UNIQUE(user_id, dedupe_key)` في `points_ledger`
+  + `ON CONFLICT DO NOTHING` يجعل المنح ذرياً فلا نقاط مكررة أبداً.
+  `GET /users/me/points` يعيد الرصيد والسجل.
+- **تقييم المتاجر:** `GET/POST /stores/:id/reviews` (نجوم 1-5 + حتى 5 صور)،
+  تقييم واحد لكل مستخدم (upsert)، وصاحب المتجر لا يقيّم متجره، ومصداقية المتجر
+  = متوسط التقييمات عبر trigger في قاعدة البيانات.
+- **إحصاءات التاجر المتقدمة:** `GET /merchants/dashboard/advanced` — منحنى 7 أيام
+  من فرق لقطات `deal_daily_stats` اليومية (لا تقدير)، أفضل عرض، مصادر النقرات
+  (نسخ كود / خريطة / خارجي)، وتوزيع الأصوات.
 - **OTP:** 6 أرقام، 5 دقائق، 5 محاولات؛ في التطوير يُطبع في السجلات المنظمة فقط
   (المزوّد الحقيقي يوصل عبر واجهة `SmsProvider`).
 - **المواقع:** كل استعلام قريب يستخدم `ST_DWithin` + `ST_Distance` على فهرس GIST

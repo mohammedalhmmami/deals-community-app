@@ -4,6 +4,7 @@ import { logger } from './config/logger.js';
 import { scheduleRecurringJobs } from './workers/queues.js';
 import { startGeoPushWorker } from './workers/geoPushWorker.js';
 import { startExpiryWorker } from './workers/expiryWorker.js';
+import { startPriceDropWorker } from './workers/priceDropWorker.js';
 import { pool } from './config/db.js';
 
 async function startWorkers(): Promise<void> {
@@ -14,8 +15,9 @@ async function startWorkers(): Promise<void> {
   try {
     startGeoPushWorker();
     startExpiryWorker();
+    startPriceDropWorker();
     await scheduleRecurringJobs();
-    logger.info('workers started (geo-push + expiry every 60s)');
+    logger.info('workers started (geo-push + expiry every 60s + price snapshot every 6h)');
   } catch (err) {
     // API must stay up even if Redis is down; workers retry via BullMQ once Redis returns.
     logger.warn('workers could not start (Redis down?) — API continues without background jobs', {
