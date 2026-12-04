@@ -28,9 +28,9 @@ export async function getRecommended(
   const pointParam = hasGeo ? add(point) : 'NULL';
 
   const scoreSql = `
-    (CASE WHEN ${userParam} IS NOT NULL AND d.category_id = ANY(
-       (SELECT ARRAY(SELECT jsonb_array_elements_text(COALESCE(interests, '[]'::jsonb))::uuid)
-        FROM users WHERE id = ${userParam})
+    (CASE WHEN ${userParam} IS NOT NULL AND d.category_id IN (
+       SELECT jsonb_array_elements_text(COALESCE(interests, '[]'::jsonb))::uuid
+       FROM users WHERE id = ${userParam}
      ) THEN 30 ELSE 0 END
    + CASE WHEN ${userParam} IS NOT NULL AND d.category_id IN (
        SELECT DISTINCT category_id FROM deals WHERE id IN (
